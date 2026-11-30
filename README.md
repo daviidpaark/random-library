@@ -9,31 +9,32 @@ Companion to [Release List](https://github.com/daviidpaark/release-list); both a
 - **Albums, Artists, and Discover Modes**
   - **`Albums`**: Your saved albums, loaded from the local library.
   - **`Artists`**: A shuffled grid of the artists you follow.
-  - **`Discover`**: A shuffled grid of releases from followed artists that are not in your library. Toggle **Albums**, **EPs**, and **Singles**. The shuffle gives every artist equal weight, editions of one title are grouped under the **`Eds ▾`** dropdown, and titles you already saved in any edition are left out unless you turn on **In Library** to see the full catalog (saved releases show the In Library badge). Requires [Release List](https://github.com/daviidpaark/release-list), and covers the releases inside its sync window.
+  - **`Discover`**: A shuffled grid of releases from followed artists that are not in your library. Toggle **Albums**, **EPs**, and **Singles**. The shuffle gives every artist equal weight, editions of one title are grouped behind their **editions** chip, and titles you already saved in any edition are left out unless you turn on **In Library** to see the full catalog (saved releases show a ✓). Requires [Release List](https://github.com/daviidpaark/release-list), and covers the releases inside its sync window.
 - **Random Picks**
-  - **`Random Album`** opens a random album from your saved collection. In **Discover** it picks a random artist first, then one of their releases from the current selection.
-  - **`Random Artist`** opens the full discography of a random followed artist.
-  - Step back and forward through past random artists with **`◀ Previous`** / **`Next ▶`** and a step counter (e.g. `3 of 5`).
+  - **`Random Album`** opens a random album from the ones shown, so a search narrows it. In **Discover** it picks a random artist first, then one of their releases from the current selection.
+  - **`Random Artist`** opens the full discography of a random followed artist, or of one matching your search.
+  - Step back and forward through past random artists with the arrows around a step counter (e.g. `3 of 5`).
   - Selected release filters persist across **Random Artist** rolls, so you can keep discovering within one category.
 - **Artist Discography**
   - Click any followed artist to open their discography inside the app.
-  - Filter by `All`, `✓ In Library`, `Albums`, `EPs`, `Singles`, or `Alternative Editions`.
+  - Filter by `All`, `Albums`, `EPs`, `Singles`, `In Library`, or `Editions`.
+  - The artist's name opens their Spotify page.
 - **Edition Deduplication**
   - Groups standard, deluxe, expanded, anniversary, and remastered versions of the same album.
   - Shows your saved version when present; otherwise the most complete edition.
-  - Switch between versions with the **`Eds ▾`** dropdown next to the artist name.
+  - The **editions** chip next to the artist name lists every version with its tracks, year, a ✓ when it's in your library and a play button.
 - **Cards and Artwork**
   - Hover to reveal a green play button that starts playback immediately.
-  - `✓` badge on covers and edition dropdown items that are in your library.
-  - Release type badge (`ALBUM`, `EP`, or `SINGLE`) below each cover. Spotify groups EPs with singles, so a single with 4 or more tracks is shown as an EP.
-  - The grid scales from ultra-wide displays down to compact split-screen windows.
+  - In Discover and discographies, a `+` on hover saves an album, and a `✓` marks the ones in your library. Clicking the ✓ asks before removing it. Albums mode has no ✓, since everything there is saved.
+  - A colored dot and the release type, date and track count below each cover. Spotify groups EPs with singles, so a single with 4 or more tracks is shown as an EP.
+  - Cards, names and buttons work with the keyboard, colors follow your Spicetify theme, and the grid scales from ultra-wide displays down to compact split-screen windows.
 - **Search and Sort**
   - Debounced search by album title or artist name.
   - Sort by *Shuffled*, *Album A–Z / Z–A*, *Artist A–Z / Z–A*, or release date (*Newest* / *Oldest first*).
-  - Shuffle order is preserved across Spotify restarts.
-- **Refresh**: Click **`Refresh`** to sync newly saved albums and followed artists from Spotify (also clears random navigation history).
+  - **`Shuffle`** reshuffles, and returns to the shuffled order from any other sort.
+- **Refresh**: Click the refresh icon to sync newly saved albums and followed artists from Spotify (also clears random navigation history).
 - **Export**: Export your saved albums as JSON or CSV from the **Export Saved Albums** entry in the profile menu.
-- **Web Sync** (optional): Enter the address of a [Spicetify Library](https://github.com/daviidpaark/spicetify-library) container in **Settings** to browse your library from a phone. **Sync Now** and **Refresh** push your saved albums and followed artists to it, and a small background script pushes again whenever you save or remove an album or follow or unfollow an artist while Spotify is open, even with Random Library closed. On another computer with the same address (or the public read-only one), saved-album release dates load from the server instead of being looked up one album at a time. With the read-only address, Random Library never pushes and hides **Sync Now**.
+- **Web Sync** (optional): Enter the address of a [Spicetify Library](https://github.com/daviidpaark/spicetify-library) container in **Settings** to browse your library from a phone. **Sync now** and **Refresh** push your saved albums and followed artists to it, and a small background script pushes again whenever you save or remove an album or follow or unfollow an artist while Spotify is open, even with Random Library closed. On another computer with the same address (or the public read-only one), saved-album release dates load from the server instead of being looked up one album at a time. With the read-only address, Random Library never pushes and hides **Sync Now**.
 
 ## How It Works
 

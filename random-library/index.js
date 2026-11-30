@@ -6,346 +6,527 @@
 const { React } = Spicetify;
 const { useState, useEffect, useCallback, useMemo, useRef } = React;
 
-if (typeof document !== "undefined" && !document.getElementById("random-library-keyframes")) {
-  const styleEl = document.createElement("style");
-  styleEl.id = "random-library-keyframes";
-  styleEl.textContent = `
-    @keyframes rl-spin {
-      from { transform: rotate(0deg); }
-      to { transform: rotate(360deg); }
-    }
+// ---------------------------------------------------------------------------
+// Shared design: identical in Random Library and Release List. Both apps can be loaded at once and use the same class
+// names, so a change to anything in this section goes into both files.
+// ---------------------------------------------------------------------------
+const h = React.createElement;
 
-    .rl-grid {
-      display: grid !important;
-      grid-template-columns: repeat(auto-fill, minmax(max(var(--grid-column-min-width, 170px), 140px), 1fr)) !important;
-      gap: var(--grid-gap, 20px) !important;
-    }
+const SHARED_STYLE = `
+  @keyframes rl-spin { to { transform: rotate(360deg); } }
+  @keyframes rl-pulse { 50% { opacity: 0.5; } }
 
-    @media (min-width: 2200px) {
-      .rl-grid {
-        grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)) !important;
-        gap: 28px !important;
-      }
-    }
-    @media (min-width: 1700px) and (max-width: 2199px) {
-      .rl-grid {
-        grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)) !important;
-        gap: 24px !important;
-      }
-    }
-    @media (min-width: 1200px) and (max-width: 1699px) {
-      .rl-grid {
-        grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)) !important;
-        gap: 20px !important;
-      }
-    }
-    @media (min-width: 800px) and (max-width: 1199px) {
-      .rl-grid {
-        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)) !important;
-        gap: 16px !important;
-      }
-    }
-    @media (max-width: 799px) {
-      .rl-grid {
-        grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)) !important;
-        gap: 12px !important;
-      }
-    }
+  .rl-page, .rl-window-backdrop, .rl-menu {
+    --rl-text: var(--spice-text, #ffffff);
+    --rl-sub: var(--spice-subtext, #b3b3b3);
+    --rl-accent: var(--spice-button, #1ed760);
+    --rl-on-accent: var(--spice-main, #121212);
+    --rl-tint: rgba(var(--spice-rgb-text, 255, 255, 255), 0.08);
+    --rl-tint-strong: rgba(var(--spice-rgb-text, 255, 255, 255), 0.16);
+    --rl-line: rgba(var(--spice-rgb-text, 255, 255, 255), 0.14);
+    color: var(--rl-text);
+    font-family: var(--encore-body-font-stack, sans-serif);
+  }
+  .rl-page { padding: 32px 32px 64px; box-sizing: border-box; min-height: 100vh; font-size: 13px; }
+  .rl-page *, .rl-window-backdrop *, .rl-menu * { box-sizing: border-box; }
+  .rl-page button, .rl-window button, .rl-menu button { font-family: inherit; }
+  .rl-page :focus-visible, .rl-window :focus-visible, .rl-menu :focus-visible { outline: 2px solid var(--rl-text); outline-offset: 2px; }
 
-    /* High-Performance Card (Identical to Release List) */
-    .rl-card {
-      position: relative;
-      padding: 0 0 8px;
-      transition: transform 0.18s ease;
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-      cursor: pointer;
-      user-select: none;
-    }
-    .rl-card:hover {
-      transform: translateY(-3px);
-    }
+  .rl-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+  .rl-row.between { justify-content: space-between; }
+  .rl-header { margin-bottom: 16px; gap: 16px; }
+  .rl-filters { margin-bottom: 24px; }
+  .rl-title { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.5px; color: var(--rl-text); }
+  .rl-sub { color: var(--rl-sub); font-size: 13px; }
 
-    .rl-card-artwork-wrapper {
-      position: relative;
-      width: 100%;
-      padding-bottom: 100%;
-      border-radius: 6px;
-      overflow: hidden;
-      margin-bottom: 12px;
-      background: #181818;
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
-    }
-    .rl-card-artwork {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      transition: transform 0.25s ease;
-    }
-    .rl-card:hover .rl-card-artwork {
-      transform: scale(1.03);
-    }
+  .rl-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 16px; border-radius: 500px; border: 1px solid var(--rl-line); background: var(--rl-tint);
+    color: var(--rl-text); font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+  .rl-btn:hover:not(:disabled) { background: var(--rl-tint-strong); }
+  .rl-btn.primary { background: var(--rl-accent); border-color: transparent; color: var(--rl-on-accent); }
+  .rl-btn.primary:hover:not(:disabled) { background: var(--rl-accent); filter: brightness(1.1); }
+  .rl-btn.danger { border-color: rgba(239, 68, 68, 0.5); color: #f87171; }
+  .rl-btn.small { min-height: 30px; padding: 0 12px; font-size: 12px; }
+  .rl-btn:disabled { opacity: 0.5; cursor: default; }
+  .rl-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: none; border-radius: 50%; background: transparent; color: var(--rl-sub); cursor: pointer; }
+  .rl-icon-btn:hover:not(:disabled) { background: var(--rl-tint); color: var(--rl-text); }
+  .rl-icon-btn:disabled { opacity: 0.4; cursor: default; }
+  .rl-icon-btn.busy { opacity: 1; color: var(--rl-accent); }
+  .rl-icon-btn.busy svg { animation: rl-spin 0.8s linear infinite; }
 
-    .rl-card-avatar-wrapper {
-      position: relative;
-      width: 100%;
-      padding-bottom: 100%;
-      border-radius: 50%;
-      overflow: hidden;
-      margin-bottom: 12px;
-      background: #181818;
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
-    }
-    .rl-card-avatar-wrapper img {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      transition: transform 0.25s ease;
-    }
-    .rl-card:hover .rl-card-avatar-wrapper img {
-      transform: scale(1.03);
-    }
+  .rl-seg { display: inline-flex; align-items: center; padding: 3px; gap: 2px; border-radius: 500px; background: var(--rl-tint); border: 1px solid var(--rl-line); }
+  .rl-seg button { min-height: 28px; padding: 0 13px; border: none; border-radius: 500px; background: transparent; color: var(--rl-sub); font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+  .rl-seg button:hover:not(:disabled) { color: var(--rl-text); }
+  .rl-seg button[aria-pressed="true"] { background: var(--rl-text); color: var(--spice-main, #121212); }
+  .rl-seg button:disabled { opacity: 0.35; cursor: default; }
+  .rl-seg .label { padding: 0 2px; color: var(--rl-sub); font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .rl-seg .icon { display: inline-flex; align-items: center; padding: 0 6px; }
+  .rl-count { margin-left: 5px; font-size: 11px; opacity: 0.65; }
+  .rl-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 14px; border-radius: 500px; border: 1px solid var(--rl-line); background: transparent;
+    color: var(--rl-text); font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+  .rl-chip:hover { background: var(--rl-tint); }
+  .rl-chip[aria-pressed="true"] { background: var(--rl-text); border-color: transparent; color: var(--spice-main, #121212); }
 
-    .rl-play-btn {
-      position: absolute;
-      right: 10px;
-      bottom: 10px;
-      width: 44px;
-      height: 44px;
-      border-radius: 50%;
-      background: #1ed760;
-      color: #000;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      opacity: 0;
-      transform: translateY(8px);
-      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.5);
-      border: none;
-      cursor: pointer;
-      z-index: 5;
-    }
-    .rl-card:hover .rl-play-btn {
-      opacity: 1;
-      transform: translateY(0);
-    }
-    .rl-play-btn:hover {
-      transform: scale(1.08) !important;
-      background: #1fdf64 !important;
-    }
+  .rl-search { position: relative; display: flex; align-items: center; flex: 1 1 220px; min-width: 160px; max-width: 420px; color: var(--rl-sub); }
+  .rl-search svg { position: absolute; left: 12px; pointer-events: none; }
+  .rl-search input { width: 100%; height: 36px; padding: 0 34px; border-radius: 500px; border: 1px solid var(--rl-line); background: var(--rl-tint); color: var(--rl-text); font: inherit; font-size: 13px; text-overflow: ellipsis; }
+  .rl-search input::placeholder { color: var(--rl-sub); }
+  .rl-search button { position: absolute; right: 4px; width: 28px; height: 28px; padding: 0; border: none; border-radius: 50%; background: transparent; color: var(--rl-sub); font-size: 13px; cursor: pointer; }
+  .rl-search button:hover { color: var(--rl-text); }
+  .rl-select, .rl-input { height: 36px; border: 1px solid var(--rl-line); background: var(--spice-card, #282828); color: var(--rl-text); font: inherit; font-size: 13px; color-scheme: dark; }
+  .rl-select { padding: 0 10px; border-radius: 500px; cursor: pointer; }
+  .rl-input { width: 100%; padding: 0 12px; border-radius: 6px; }
+  .rl-select.wide { width: 100%; border-radius: 6px; }
+  .rl-input.date { width: auto; border-radius: 500px; }
 
-    .rl-in-library-badge {
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      background: var(--spice-button, #1ed760);
-      color: #121212;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
-      z-index: 4;
-    }
+  .rl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 20px; }
+  @media (min-width: 2200px) { .rl-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 28px; } }
+  @media (min-width: 1700px) and (max-width: 2199px) { .rl-grid { grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 24px; } }
+  @media (min-width: 800px) and (max-width: 1199px) { .rl-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; } }
+  @media (max-width: 799px) {
+    .rl-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
+    .rl-page { padding: 16px 16px 48px; }
+  }
 
-    /* Reactive Interactive Card & Control Elements */
-    .rl-card-title {
-      font-size: 14px;
-      font-weight: 700;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      color: #ffffff;
-      cursor: pointer;
-      width: fit-content;
-      max-width: 100%;
-      transition: text-decoration 0.12s ease;
-    }
-    .rl-card-title:hover {
-      text-decoration: underline !important;
-    }
+  .rl-card { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 0 0 8px; border-radius: 8px; cursor: pointer; user-select: none; transition: transform 0.18s ease; }
+  .rl-card:not(.rl-single):hover { transform: translateY(-3px); }
+  .rl-card-artwork-wrapper, .rl-card-avatar-wrapper { position: relative; width: 100%; padding-bottom: 100%; margin-bottom: 12px; border-radius: 6px; overflow: hidden;
+    background: var(--spice-card, #181818); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
+  .rl-card-avatar-wrapper { border-radius: 50%; }
+  .rl-card-artwork { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform 0.25s ease; }
+  .rl-card:not(.rl-single):hover .rl-card-artwork { transform: scale(1.03); }
+  .rl-card-text { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .rl-card-byline { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .rl-card-title, .rl-card-artist { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  .rl-card-title { width: fit-content; font-size: 14px; font-weight: 700; color: var(--rl-text); }
+  .rl-card-artist { display: inline-block; width: fit-content; font-size: 13px; color: var(--rl-sub); }
+  .rl-card-title:hover, .rl-card-artist:hover { text-decoration: underline; }
+  .rl-card-artist:hover { color: var(--rl-text); }
+  .rl-card-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--rl-sub); white-space: nowrap; }
+  .rl-card-meta > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .rl-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
 
-    .rl-card-artist {
-      font-size: 13px;
-      color: rgba(255, 255, 255, 0.7);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      cursor: pointer;
-      display: inline-block;
-      width: fit-content;
-      max-width: 100%;
-      min-width: 0;
-      transition: color 0.15s ease, text-decoration 0.15s ease;
-    }
-    .rl-card-artist:hover {
-      color: #ffffff !important;
-      text-decoration: underline !important;
-    }
+  .rl-play-btn { position: absolute; right: 10px; bottom: 10px; z-index: 5; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: none; border-radius: 50%;
+    background: var(--rl-accent); color: var(--rl-on-accent); box-shadow: 0 8px 18px rgba(0, 0, 0, 0.5); opacity: 0; transform: translateY(8px); transition: opacity 0.2s, transform 0.2s; cursor: pointer; }
+  .rl-card:hover .rl-play-btn, .rl-card:focus-within .rl-play-btn { opacity: 1; transform: none; }
+  .rl-play-btn:hover { filter: brightness(1.1); }
+  .rl-in-library-badge { position: absolute; top: 8px; right: 8px; z-index: 4; display: flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0; border: none; border-radius: 500px;
+    background: var(--rl-accent); color: var(--rl-on-accent); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6); font-size: 12px; font-weight: 700; }
+  button.rl-in-library-badge { cursor: pointer; }
+  button.rl-in-library-badge:hover { filter: brightness(1.1); }
+  .rl-in-library-badge.add { background: rgba(0, 0, 0, 0.7); color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.6); font-size: 18px; line-height: 1; opacity: 0; transition: opacity 0.15s; }
+  .rl-card:hover .rl-in-library-badge.add, .rl-card:focus-within .rl-in-library-badge.add { opacity: 1; }
+  .rl-in-library-badge.confirm { padding: 0 10px; background: #f87171; color: #121212; }
 
-    .rl-edition-badge {
-      transition: transform 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease !important;
-    }
-    .rl-edition-badge:hover {
-      transform: scale(1.08) !important;
-      filter: brightness(1.25) !important;
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5) !important;
-    }
+  .rl-singles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+  .rl-grid + .rl-singles { margin-top: 12px; }
+  .rl-single { flex-direction: row; align-items: center; gap: 10px; padding: 6px 8px 6px 6px; border-radius: 6px; background: rgba(var(--spice-rgb-text, 255, 255, 255), 0.04); }
+  .rl-single:hover { background: var(--rl-tint); }
+  .rl-single .rl-card-artwork-wrapper { width: 48px; height: 48px; flex: none; padding: 0; margin: 0; border-radius: 4px; box-shadow: none; }
+  .rl-single .rl-card-text { flex: 1; gap: 2px; }
+  .rl-single .rl-play-btn { position: static; flex: none; width: 32px; height: 32px; box-shadow: none; transform: none; }
+  .rl-single .rl-in-library-badge { position: static; flex: none; box-shadow: none; }
+  .rl-single:not(:hover):not(:focus-within) :is(.rl-play-btn, .rl-in-library-badge.add) { display: none; }
 
-    .rl-edition-item {
-      transition: background 0.12s ease, color 0.12s ease !important;
-    }
-    .rl-edition-item:hover {
-      background: rgba(255, 255, 255, 0.18) !important;
-      color: #ffffff !important;
-    }
+  .rl-edition-badge { flex: none; padding: 2px 8px; border: none; border-radius: 500px; background: var(--rl-tint-strong); color: var(--rl-text); font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .rl-menu { position: fixed; z-index: 9999; width: 300px; max-width: calc(100vw - 16px); max-height: min(360px, calc(100vh - 16px)); overflow-y: auto; padding: 6px; border-radius: 8px; background: var(--spice-card, #282828);
+    border: 1px solid var(--rl-line); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7); }
+  .rl-menu-item { display: flex; align-items: center; gap: 8px; border-radius: 6px; }
+  .rl-menu-item:hover, .rl-menu-item.current { background: var(--rl-tint); }
+  .rl-menu-item > button:first-child { flex: 1; min-width: 0; padding: 7px 10px; border: none; background: transparent; color: var(--rl-text); text-align: left; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .rl-menu-item .rl-sub { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; }
+  .rl-menu-item > svg { flex: none; color: var(--rl-accent); }
+  .rl-menu .rl-icon-btn { flex: none; width: 32px; height: 32px; margin-right: 4px; }
 
-    .rl-filter-pill {
-      transition: all 0.15s ease !important;
-    }
-    .rl-filter-pill:hover:not(.active) {
-      background: rgba(255, 255, 255, 0.16) !important;
-      border-color: rgba(255, 255, 255, 0.25) !important;
-      color: #ffffff !important;
-      transform: translateY(-1px);
-    }
+  .rl-progress { height: 3px; margin: -6px 0 16px; border-radius: 2px; background: var(--rl-tint); overflow: hidden; }
+  .rl-progress > div { height: 100%; border-radius: 2px; background: var(--rl-accent); transition: width 0.2s; }
+  .rl-skeleton > div:not(:first-child) { height: 12px; border-radius: 4px; background: var(--rl-tint); margin-top: 10px; }
+  .rl-skeleton > div:last-child { width: 60%; }
+  .rl-skeleton .rl-card-artwork-wrapper { margin: 0; background: var(--rl-tint); box-shadow: none; }
+  .rl-skeleton { animation: rl-pulse 1.6s ease-in-out infinite; }
+  .rl-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 40vh; text-align: center; color: var(--rl-sub); font-size: 15px; }
+  .rl-end { padding: 28px 0 0; text-align: center; color: var(--rl-sub); }
 
-    .rl-mode-btn {
-      transition: all 0.15s ease !important;
-    }
-    .rl-mode-btn:hover:not(.active) {
-      background: rgba(255, 255, 255, 0.12) !important;
-      color: #ffffff !important;
-    }
+  .rl-window-backdrop { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.7); font-size: 13px; }
+  .rl-window { display: flex; flex-direction: column; width: min(720px, calc(100vw - 32px)); height: min(560px, calc(100vh - 32px)); border-radius: 12px; overflow: hidden; background: var(--spice-main, #181818); border: 1px solid var(--rl-line); box-shadow: 0 24px 56px rgba(0, 0, 0, 0.8); }
+  .rl-window-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 10px 20px; border-bottom: 1px solid var(--rl-line); }
+  .rl-window-head h2 { margin: 0; font-size: 17px; font-weight: 700; }
+  .rl-window-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 160px minmax(0, 1fr); }
+  .rl-window-nav { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-right: 1px solid var(--rl-line); overflow: auto; }
+  .rl-window-nav button { min-height: 34px; padding: 0 12px; border: none; border-radius: 6px; background: transparent; color: var(--rl-sub); font-size: 13px; font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; }
+  .rl-window-nav button:hover { color: var(--rl-text); }
+  .rl-window-nav button[aria-current="true"] { background: var(--rl-tint); color: var(--rl-text); }
+  .rl-window-body { display: flex; flex-direction: column; gap: 16px; padding: 18px 22px; overflow-y: auto; user-select: text; }
+  .rl-window-body > * { flex: none; }
+  .rl-field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+  .rl-hint { margin: 0; color: var(--rl-sub); font-size: 12px; font-weight: 400; line-height: 1.45; }
+  .rl-color-picker { appearance: none; -webkit-appearance: none; width: 36px; height: 32px; flex: none; padding: 0; border: 1px solid var(--rl-line); border-radius: 6px; background: transparent; cursor: pointer; }
+  .rl-color-picker::-webkit-color-swatch-wrapper { padding: 2px; }
+  .rl-color-picker::-webkit-color-swatch { border: none; border-radius: 4px; }
+  .rl-color-picker:disabled, .rl-input:disabled { opacity: 0.5; cursor: default; }
+  .rl-input.hex { width: 92px; height: 32px; font-family: monospace; }
+  .rl-input.hex[aria-invalid="true"] { border-color: #f87171; }
+  .rl-window details summary { cursor: pointer; font-weight: 600; }
+  .rl-window details > div { margin-top: 8px; line-height: 1.6; }
+  @media (max-width: 640px) {
+    .rl-window-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .rl-window-nav { flex-direction: row; border-right: none; border-bottom: 1px solid var(--rl-line); }
+  }
+  @media (prefers-reduced-motion: reduce) { .rl-skeleton, .rl-card, .rl-card-artwork { animation: none; transition: none; } }
+`;
 
-    .rl-banner-artist-link:hover {
-      text-decoration: underline !important;
-    }
-
-    /* Modal Layout (Matching Release List) */
-    .rl-modal-backdrop {
-      position: fixed !important;
-      inset: 0 !important;
-      top: 0 !important;
-      left: 0 !important;
-      right: 0 !important;
-      bottom: 0 !important;
-      width: 100vw !important;
-      height: 100vh !important;
-      background: rgba(0, 0, 0, 0.82) !important;
-      backdrop-filter: blur(8px) !important;
-      display: flex !important;
-      align-items: center !important;
-      justify-content: center !important;
-      z-index: 999999 !important;
-      animation: rl-fade-in 0.18s ease;
-      margin: 0 !important;
-      padding: 0 !important;
-      box-sizing: border-box !important;
-      color: var(--spice-text, #ffffff);
-      font-family: var(--encore-body-font-stack, sans-serif);
-    }
-    .rl-modal-card {
-      background: #181818 !important;
-      border: 1px solid rgba(255, 255, 255, 0.14) !important;
-      border-radius: 12px !important;
-      width: 90% !important;
-      max-width: 580px !important;
-      max-height: 85vh !important;
-      display: flex !important;
-      flex-direction: column !important;
-      box-shadow: 0 24px 56px rgba(0, 0, 0, 0.85) !important;
-      overflow: hidden !important;
-      animation: rl-slide-down 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-      margin: auto !important;
-      box-sizing: border-box !important;
-    }
-    .rl-modal-body {
-      padding: 20px 24px;
-      overflow-y: auto;
-      flex: 1 1 auto;
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-      max-height: calc(85vh - 135px);
-      box-sizing: border-box;
-    }
-
-    /* Color picker & settings controls */
-    .rl-color-picker {
-      -webkit-appearance: none;
-      -moz-appearance: none;
-      appearance: none;
-      width: 34px;
-      height: 32px;
-      border: 1px solid rgba(255, 255, 255, 0.2);
-      border-radius: 6px;
-      cursor: pointer;
-      background: transparent;
-      padding: 0;
-      flex-shrink: 0;
-      outline: none;
-    }
-    .rl-color-picker::-webkit-color-swatch-wrapper {
-      padding: 2px;
-    }
-    .rl-color-picker::-webkit-color-swatch {
-      border: none;
-      border-radius: 4px;
-    }
-    .rl-color-hex {
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 6px;
-      color: #ffffff;
-      font-size: 13px;
-      font-family: monospace;
-      padding: 6px 10px;
-      width: 86px;
-      outline: none;
-      box-sizing: border-box;
-    }
-    .rl-color-hex:focus {
-      border-color: #1ed760;
-    }
-    .rl-url-input {
-      flex: 1;
-      min-width: 0;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 6px;
-      color: #ffffff;
-      font-size: 13px;
-      font-family: inherit;
-      padding: 6px 10px;
-      outline: none;
-      box-sizing: border-box;
-    }
-    .rl-url-input:focus {
-      border-color: #1ed760;
-    }
-  `;
+if (typeof document !== "undefined") {
+  const styleEl = document.getElementById("rl-shared-styles") || document.createElement("style");
+  styleEl.id = "rl-shared-styles";
+  styleEl.textContent = SHARED_STYLE;
   document.head.appendChild(styleEl);
 }
 
-// ---------------------------------------------------------------------------
-// 1. Spotify URI & ID Helper
-// ---------------------------------------------------------------------------
-function getSpotifyId(uriOrId) {
-  if (!uriOrId) return "";
-  const str = String(uriOrId);
-  return str.includes(":") ? str.split(":").pop() : str;
+// Material Icons (Apache 2.0) and Spotify's own check and shuffle glyphs
+const ICONS = {
+  back: "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z",
+  check: "M15.53 2.47a.75.75 0 0 1 0 1.06L4.907 14.153.47 9.716a.75.75 0 0 1 1.06-1.06l3.377 3.376L14.47 2.47a.75.75 0 0 1 1.06 0z",
+  disc: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 14.5c-2.49 0-4.5-2.01-4.5-4.5S9.51 7.5 12 7.5s4.5 2.01 4.5 4.5-2.01 4.5-4.5 4.5zm0-5.5c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1z",
+  external: "M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z",
+  next: "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z",
+  person: "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z",
+  previous: "M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z",
+  refresh: "M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z",
+  search: "M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
+  settings: "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z",
+  shuffle: "M4.5 6.8l.7-.8C4.1 4.7 2.5 4 .9 4v1c1.3 0 2.6.6 3.5 1.6l.1.2zm7.5 4.7c-1.2 0-2.3-.5-3.2-1.3l-.6.8c1 1 2.4 1.5 3.8 1.5V14l3.5-2-3.5-2v1.5zm0-6V7l3.5-2L12 3v1.5c-1.6 0-3.2.7-4.2 2l-3.4 3.9c-.9 1-2.2 1.6-3.5 1.6v1c1.6 0 3.2-.7 4.2-2l3.4-3.9c.9-1 2.2-1.6 3.5-1.6z",
+};
+
+function Icon({ name, size = 16 }) {
+  const small = name === "check" || name === "shuffle";
+  return h(
+    "svg",
+    { width: size, height: size, viewBox: small ? "0 0 16 16" : "0 0 24 24", fill: "currentColor", "aria-hidden": true },
+    name === "play" ? h("polygon", { points: "5,3 19,12 5,21" }) : h("path", { d: ICONS[name] })
+  );
 }
+
+function IconButton({ icon, label, busy = false, size = 18, ...props }) {
+  return h("button", { type: "button", className: `rl-icon-btn${busy ? " busy" : ""}`, title: label, "aria-label": label, ...props }, h(Icon, { name: icon, size }));
+}
+
+function SearchBox({ value, onChange, placeholder }) {
+  const inputRef = useRef(null);
+  return h(
+    "div",
+    { className: "rl-search" },
+    h(Icon, { name: "search", size: 14 }),
+    h("input", { ref: inputRef, type: "text", value, placeholder, "aria-label": placeholder, onChange: (e) => onChange(e.target.value) }),
+    value &&
+      h(
+        "button",
+        {
+          type: "button",
+          title: "Clear search",
+          "aria-label": "Clear search",
+          onClick: () => {
+            onChange("");
+            inputRef.current?.focus();
+          },
+        },
+        "✕"
+      )
+  );
+}
+
+// options: [value, text] pairs
+function Select({ value, onChange, options, label, wide = false }) {
+  return h(
+    "select",
+    { className: `rl-select${wide ? " wide" : ""}`, value, "aria-label": label, title: label, onChange: (e) => onChange(e.target.value) },
+    options.map(([key, text]) => h("option", { key, value: key }, text))
+  );
+}
+
+// options: [key, text, count] entries; several can be on
+function Segments({ options, isOn, onToggle }) {
+  return h(
+    "div",
+    { className: "rl-seg" },
+    options.map(([key, text, count]) =>
+      h(
+        "button",
+        { key, type: "button", "aria-pressed": isOn(key), onClick: () => onToggle(key) },
+        text,
+        count !== undefined && h("span", { className: "rl-count" }, count)
+      )
+    )
+  );
+}
+
+function Chip({ on, onClick, title, children }) {
+  return h("button", { type: "button", className: "rl-chip", "aria-pressed": on, onClick, title }, children);
+}
+
+// Opens on click and on Enter, for cards and names that can't be buttons because they hold buttons
+function linkProps(open) {
+  return {
+    role: "link",
+    tabIndex: 0,
+    onClick: (e) => {
+      e.stopPropagation();
+      open();
+    },
+    onKeyDown: (e) => {
+      if (e.key !== "Enter" || e.target !== e.currentTarget) return;
+      e.stopPropagation();
+      open();
+    },
+  };
+}
+
+// Saves an unsaved album; a saved one asks for a second click before it's removed. Without onToggle it only shows.
+function SaveBadge({ saved, name, onToggle }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = setTimeout(() => setConfirming(false), 3000);
+    return () => clearTimeout(timer);
+  }, [confirming]);
+
+  if (!onToggle) return saved ? h("div", { className: "rl-in-library-badge", title: "In Your Library" }, h(Icon, { name: "check", size: 13 })) : null;
+  const label = !saved ? `Save ${name} to Your Library` : confirming ? `Remove ${name} from Your Library` : `${name} is in Your Library. Click to remove it.`;
+  return h(
+    "button",
+    {
+      type: "button",
+      className: `rl-in-library-badge${saved ? (confirming ? " confirm" : "") : " add"}`,
+      title: label,
+      "aria-label": label,
+      disabled: busy,
+      onClick: async (e) => {
+        e.stopPropagation();
+        if (saved && !confirming) return setConfirming(true);
+        setConfirming(false);
+        setBusy(true);
+        try {
+          await onToggle(saved);
+        } finally {
+          setBusy(false);
+        }
+      },
+    },
+    !saved ? "+" : confirming ? "Remove?" : h(Icon, { name: "check", size: 13 })
+  );
+}
+
+async function toggleSaveAlbum(uri, currentlySaved) {
+  try {
+    const { LibraryAPI } = Spicetify.Platform;
+    if (currentlySaved) await LibraryAPI.remove({ uris: [uri] });
+    else await LibraryAPI.add({ uris: [uri] });
+    Spicetify.showNotification?.(currentlySaved ? "Removed from Your Library" : "Saved to Your Library");
+    return true;
+  } catch (err) {
+    console.warn("[Random Library / Release List] Changing the library failed:", err);
+    Spicetify.showNotification?.("Couldn't change Your Library.", true);
+    return false;
+  }
+}
+
+const TYPE_NAMES = { album: "Album", ep: "EP", single: "Single" };
+const CARD_DAY_FORMAT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const CARD_DATE_FORMAT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const CARD_MONTH_FORMAT = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+
+// "2026-11-28" reads "Nov 28" this year and "Nov 28, 2025" otherwise; a year or month alone stays one
+function formatCardDate(date) {
+  const [, year, month, day] = String(date || "").match(/^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?/) || [];
+  if (!month) return year || "";
+  const time = Date.UTC(Number(year), Number(month) - 1, Number(day || 1));
+  const format = !day ? CARD_MONTH_FORMAT : Number(year) === new Date().getFullYear() ? CARD_DAY_FORMAT : CARD_DATE_FORMAT;
+  return format.format(time);
+}
+
+function CardMeta({ type, color, parts }) {
+  const text = [TYPE_NAMES[type] || TYPE_NAMES.album, ...parts].filter(Boolean).join(" · ");
+  return h("div", { className: "rl-card-meta", title: text }, h("span", { className: "rl-dot", style: { background: color } }), h("span", null, text));
+}
+
+function PlayButton({ uri, name }) {
+  return h(
+    "button",
+    {
+      type: "button",
+      className: "rl-play-btn",
+      title: `Play ${name}`,
+      "aria-label": `Play ${name}`,
+      onClick: (e) => {
+        e.stopPropagation();
+        Spicetify.Player.playUri(uri);
+      },
+    },
+    h(Icon, { name: "play", size: 18 })
+  );
+}
+
+function Artwork({ src, alt }) {
+  return src ? h("img", { className: "rl-card-artwork", src, alt, loading: "lazy", decoding: "async" }) : null;
+}
+
+function SkeletonGrid({ count = 18 }) {
+  return h(
+    "div",
+    { className: "rl-grid", "aria-label": "Loading", role: "status" },
+    Array.from({ length: count }, (_, i) => h("div", { key: i, className: "rl-skeleton" }, h("div", { className: "rl-card-artwork-wrapper" }), h("div"), h("div")))
+  );
+}
+
+function EmptyState({ text, action, onAction }) {
+  return h("div", { className: "rl-empty" }, h("div", null, text), action && h("button", { type: "button", className: "rl-btn", onClick: onAction }, action));
+}
+
+function ConfirmButton({ label, confirmLabel, onConfirm }) {
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = setTimeout(() => setConfirming(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirming]);
+  return h(
+    "button",
+    {
+      type: "button",
+      className: "rl-btn danger",
+      onClick: () => {
+        setConfirming(!confirming);
+        if (confirming) onConfirm();
+      },
+    },
+    confirming ? confirmLabel : label
+  );
+}
+
+// A color is only applied once the whole hex code is there
+function ColorRow({ label, color, defaultColor, disabled = false, onChange }) {
+  const [text, setText] = useState(color);
+  useEffect(() => setText(color), [color]);
+  const valid = /^#[0-9a-f]{6}$/i.test(text);
+  return h(
+    "div",
+    { className: "rl-row", style: { flexWrap: "nowrap" } },
+    h("input", { type: "color", className: "rl-color-picker", value: valid ? text : color, disabled, "aria-label": `${label} color`, onChange: (e) => onChange(e.target.value) }),
+    h("input", {
+      type: "text",
+      className: "rl-input hex",
+      value: text,
+      disabled,
+      maxLength: 7,
+      spellCheck: false,
+      "aria-label": `${label} color code`,
+      "aria-invalid": !valid,
+      onChange: (e) => {
+        const value = e.target.value.trim();
+        setText(value);
+        if (/^#[0-9a-f]{6}$/i.test(value)) onChange(value.toLowerCase());
+      },
+      onBlur: () => setText(color),
+    }),
+    h("span", { className: "rl-row", style: { gap: 6, flex: 1 } }, h("span", { className: "rl-dot", style: { background: color } }), label),
+    h("button", { type: "button", className: "rl-btn small", disabled: disabled || color === defaultColor, onClick: () => onChange(defaultColor) }, "Reset")
+  );
+}
+
+function renderInBody(node) {
+  const reactDOM = Spicetify.ReactDOM || (typeof ReactDOM !== "undefined" ? ReactDOM : null);
+  return typeof reactDOM?.createPortal === "function" && document.body ? reactDOM.createPortal(node, document.body) : node;
+}
+
+// sections: { id, name, content } entries, shown one at a time
+function SettingsWindow({ title, sections, onClose }) {
+  const [current, setCurrent] = useState(sections[0].id);
+  const windowRef = useRef(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    const opener = document.activeElement;
+    windowRef.current?.querySelector(".rl-window-nav button")?.focus();
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        closeRef.current();
+        return;
+      }
+      if (e.key !== "Tab" || !windowRef.current) return;
+      // Tab stays inside the window
+      const stops = [...windowRef.current.querySelectorAll("button, input, select, summary")].filter((el) => !el.disabled && el.offsetParent);
+      const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+      if (document.activeElement !== edge && windowRef.current.contains(document.activeElement)) return;
+      e.preventDefault();
+      (e.shiftKey ? stops[stops.length - 1] : stops[0])?.focus();
+    };
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown, true);
+      opener?.focus?.();
+    };
+  }, []);
+
+  return renderInBody(
+    h(
+      "div",
+      {
+        className: "rl-window-backdrop",
+        onMouseDown: (e) => {
+          if (e.target === e.currentTarget) onClose();
+        },
+      },
+      h(
+        "div",
+        { className: "rl-window", ref: windowRef, role: "dialog", "aria-modal": true, "aria-label": `${title} settings` },
+        h("div", { className: "rl-window-head" }, h("h2", null, title), h("button", { type: "button", className: "rl-icon-btn", onClick: onClose, title: "Close", "aria-label": "Close" }, "✕")),
+        h(
+          "div",
+          { className: "rl-window-main" },
+          h(
+            "nav",
+            { className: "rl-window-nav", "aria-label": "Sections" },
+            sections.map(({ id, name }) => h("button", { key: id, type: "button", "aria-current": id === current, onClick: () => setCurrent(id) }, name))
+          ),
+          h("div", { className: "rl-window-body", key: current }, sections.find(({ id }) => id === current)?.content)
+        )
+      )
+    )
+  );
+}
+
+// The nearest scrolling ancestor, so the next batch loads ahead of it
+function scrollParent(el) {
+  for (let parent = el?.parentElement; parent; parent = parent.parentElement) {
+    if (parent.scrollHeight > parent.clientHeight && /auto|scroll|overlay/.test(getComputedStyle(parent).overflowY)) return parent;
+  }
+  return null;
+}
+
+// Grows the rendered part of a list as its end comes near. Watching starts over after each batch, because a batch too
+// short to push the end away would otherwise never trigger the next one.
+function useLoadMore(visibleCount, total, loadMore) {
+  const sentinelRef = useRef(null);
+  const loadMoreRef = useRef(loadMore);
+  loadMoreRef.current = loadMore;
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || visibleCount >= total) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) loadMoreRef.current();
+      },
+      { root: scrollParent(el), rootMargin: "2000px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+  return sentinelRef;
+}
+// ---------------------------------------------------------------------------
+// End of the shared design
+// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // 2. Fisher-Yates shuffle
@@ -364,16 +545,11 @@ function fisherYatesShuffle(array) {
 // ---------------------------------------------------------------------------
 const RELEASE_TYPES = ["album", "ep", "single"];
 
-const TYPE_LABELS = {
-  album: "ALBUM",
-  ep: "EP",
-  single: "SINGLE",
-};
-
+// Release List's defaults
 const DEFAULT_GROUP_COLORS = {
-  album: "#8b5cf6",
-  ep: "#38bdf8",
-  single: "#10b981",
+  album: "#e0b766",
+  ep: "#6ec6d8",
+  single: "#bc8edd",
 };
 
 function withDefaultColors(colors) {
@@ -389,15 +565,6 @@ const EP_MIN_TRACKS = 4;
 
 function splitEpType(type, trackCount) {
   return type === "single" && trackCount >= EP_MIN_TRACKS ? "ep" : type;
-}
-
-function getContrastYIQ(hexcolor) {
-  const hex = (hexcolor || "#000000").replace("#", "");
-  const r = parseInt(hex.substr(0, 2), 16) || 0;
-  const g = parseInt(hex.substr(2, 2), 16) || 0;
-  const b = parseInt(hex.substr(4, 2), 16) || 0;
-  const yiq = (r * 299 + g * 587 + b * 114) / 1000;
-  return yiq >= 128 ? "#000000" : "#ffffff";
 }
 
 const STORAGE_SETTINGS = "random-library:settings";
@@ -430,20 +597,6 @@ function getGroupColors() {
     if (local?.groupColors) return withDefaultColors(local.groupColors);
   } catch {}
   return DEFAULT_GROUP_COLORS;
-}
-
-const badgeCache = new Map();
-
-function getTypeBadge(type, groupColors = null) {
-  const colors = groupColors || getGroupColors();
-  const t = TYPE_LABELS[type] ? type : "album";
-  const bg = colors[t] || DEFAULT_GROUP_COLORS[t];
-  const cacheKey = `${t}_${bg}`;
-  if (badgeCache.has(cacheKey)) return badgeCache.get(cacheKey);
-
-  const badge = { label: TYPE_LABELS[t], bg, fg: getContrastYIQ(bg) };
-  badgeCache.set(cacheKey, badge);
-  return badge;
 }
 
 function extractReleaseDateStr(item) {
@@ -1044,7 +1197,7 @@ async function fetchDiscoverReleases() {
     releases.push({
       ...ranked[0].release,
       type: editions.some((e) => e.type === "album") ? "album" : ranked[0].release.type,
-      editions: ranked.map(({ release }) => ({ uri: release.uri, name: release.name, isSaved: false })),
+      editions: ranked.map(({ release }) => ({ uri: release.uri, name: release.name, releaseDate: release.releaseDate, trackCount: release.trackCount, isSaved: false })),
     });
   }
 
@@ -1421,858 +1574,176 @@ const STORAGE_HISTORY_INDEX = "random-library:history-index";
 // ---------------------------------------------------------------------------
 // 6. Styles & Design Tokens (Spotify Native Aesthetic)
 // ---------------------------------------------------------------------------
-const STYLES = {
-  page: {
-    padding: "48px 32px 32px",
-    maxWidth: "100%",
-  },
-  header: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: "20px",
-    gap: "16px",
-    flexWrap: "wrap",
-  },
-  titleGroup: {
-    display: "flex",
-    flexDirection: "column",
-    gap: "4px",
-  },
-  title: {
-    fontSize: "26px",
-    fontWeight: "800",
-    color: "var(--spice-text)",
-    letterSpacing: "-0.5px",
-  },
-  subtitle: {
-    fontSize: "13px",
-    color: "var(--spice-subtext)",
-  },
-  headerControls: {
-    display: "flex",
-    alignItems: "center",
-    gap: "12px",
-    flexWrap: "wrap",
-  },
-  modeToggleGroup: {
-    display: "inline-flex",
-    background: "rgba(255, 255, 255, 0.07)",
-    borderRadius: "500px",
-    padding: "3px",
-    border: "1px solid rgba(255, 255, 255, 0.1)",
-  },
-  modeBtn: (active) => ({
-    background: active ? "var(--spice-text)" : "transparent",
-    color: active ? "var(--spice-main, #121212)" : "var(--spice-subtext)",
-    border: "none",
-    borderRadius: "500px",
-    padding: "6px 14px",
-    fontSize: "13px",
-    fontWeight: "700",
-    cursor: "pointer",
-    transition: "all 0.15s ease",
-  }),
-  shuffleBtn: {
-    background: "var(--spice-button, #1ed760)",
-    color: "var(--spice-text, #000)",
-    border: "none",
-    borderRadius: "500px",
-    padding: "8px 20px",
-    fontSize: "13px",
-    fontWeight: "700",
-    cursor: "pointer",
-    display: "flex",
-    alignItems: "center",
-    gap: "8px",
-    transition: "transform 0.1s ease, filter 0.2s ease",
-  },
-  actionBtn: {
-    background: "rgba(255, 255, 255, 0.1)",
-    color: "var(--spice-text)",
-    border: "1px solid rgba(255, 255, 255, 0.15)",
-    borderRadius: "500px",
-    padding: "8px 16px",
-    fontSize: "13px",
-    fontWeight: "700",
-    cursor: "pointer",
-    display: "flex",
-    alignItems: "center",
-    gap: "6px",
-    transition: "background 0.2s ease, transform 0.1s ease",
-  },
-  historyNavGroup: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "2px",
-    background: "rgba(255,255,255,0.06)",
-    borderRadius: "500px",
-    padding: "2px",
-    border: "1px solid rgba(255,255,255,0.1)",
-  },
-  historyBtn: (enabled) => ({
-    background: "transparent",
-    color: enabled ? "var(--spice-text)" : "rgba(255,255,255,0.25)",
-    border: "none",
-    borderRadius: "500px",
-    width: "28px",
-    height: "28px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    cursor: enabled ? "pointer" : "default",
-    transition: "background 0.15s ease, color 0.15s ease",
-  }),
-  backBtn: {
-    background: "transparent",
-    color: "var(--spice-subtext)",
-    border: "none",
-    fontSize: "13px",
-    fontWeight: "700",
-    cursor: "pointer",
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "6px",
-    padding: "4px 0",
-  },
-  artistBanner: {
-    display: "flex",
-    alignItems: "center",
-    gap: "20px",
-    marginBottom: "28px",
-    padding: "16px 20px",
-    background: "rgba(255,255,255,0.04)",
-    borderRadius: "12px",
-    border: "1px solid rgba(255,255,255,0.08)",
-  },
-  artistBannerAvatar: {
-    width: "72px",
-    height: "72px",
-    borderRadius: "50%",
-    objectFit: "cover",
-  },
-  artistBannerName: {
-    fontSize: "22px",
-    fontWeight: "800",
-    color: "var(--spice-text)",
-  },
-  artistBannerSub: {
-    fontSize: "13px",
-    color: "var(--spice-subtext)",
-    marginTop: "2px",
-  },
-  filterSection: {
-    display: "flex",
-    flexDirection: "column",
-    gap: "14px",
-    marginBottom: "24px",
-  },
-  filterPillRow: {
-    display: "flex",
-    alignItems: "center",
-    gap: "8px",
-    flexWrap: "wrap",
-  },
-  pill: (active) => ({
-    background: active ? "var(--spice-text)" : "rgba(255,255,255,0.08)",
-    color: active ? "var(--spice-main, #121212)" : "var(--spice-text)",
-    border: active ? "1px solid var(--spice-text)" : "1px solid rgba(255,255,255,0.1)",
-    borderRadius: "500px",
-    padding: "6px 14px",
-    fontSize: "12px",
-    fontWeight: "700",
-    cursor: "pointer",
-    transition: "all 0.15s ease",
-    display: "flex",
-    alignItems: "center",
-    gap: "6px",
-  }),
-  pillCount: (active) => ({
-    fontSize: "10px",
-    opacity: active ? 0.7 : 0.5,
-    fontWeight: "600",
-  }),
-  controlsRow: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "12px",
-    flexWrap: "wrap",
-    width: "100%",
-  },
-  searchWrapper: {
-    position: "relative",
-    display: "flex",
-    alignItems: "center",
-    minWidth: "260px",
-    maxWidth: "460px",
-    flex: "1 1 280px",
-  },
-  searchIcon: {
-    position: "absolute",
-    left: "12px",
-    color: "var(--spice-subtext)",
-    pointerEvents: "none",
-    zIndex: 2,
-  },
-  searchInput: {
-    background: "rgba(255,255,255,0.07)",
-    border: "1px solid rgba(255,255,255,0.12)",
-    borderRadius: "500px",
-    color: "var(--spice-text)",
-    fontSize: "13px",
-    padding: "8px 16px 8px 34px",
-    outline: "none",
-    width: "100%",
-    boxSizing: "border-box",
-    textOverflow: "ellipsis",
-    transition: "border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease",
-  },
-  selectWrapper: {
-    position: "relative",
-    display: "flex",
-    alignItems: "center",
-  },
-  selectChevron: {
-    position: "absolute",
-    right: "10px",
-    color: "var(--spice-subtext)",
-    pointerEvents: "none",
-  },
-  select: {
-    appearance: "none",
-    background: "var(--spice-card, #282828)",
-    border: "1px solid rgba(255,255,255,0.1)",
-    borderRadius: "500px",
-    color: "var(--spice-text)",
-    fontSize: "13px",
-    padding: "7px 28px 7px 12px",
-    outline: "none",
-    cursor: "pointer",
-    colorScheme: "dark",
-  },
-  clearBtn: {
-    background: "transparent",
-    border: "1px solid rgba(255,255,255,0.2)",
-    borderRadius: "500px",
-    color: "var(--spice-subtext)",
-    fontSize: "12px",
-    padding: "6px 12px",
-    cursor: "pointer",
-  },
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fill, minmax(max(var(--grid-column-min-width, 170px), 140px), 1fr))",
-    gap: "var(--grid-gap, 20px)",
-  },
-  card: {
-    cursor: "pointer",
-    position: "relative",
-    borderRadius: "8px",
-    padding: "12px",
-    background: "rgba(255,255,255,0.03)",
-    transition: "background 0.2s ease, transform 0.15s ease",
-  },
-  imageWrapper: {
-    position: "relative",
-    width: "100%",
-    paddingBottom: "100%",
-    marginBottom: "10px",
-    borderRadius: "6px",
-    overflow: "hidden",
-  },
-  artistAvatarWrapper: {
-    position: "relative",
-    width: "100%",
-    paddingBottom: "100%",
-    marginBottom: "10px",
-    borderRadius: "50%",
-    overflow: "hidden",
-  },
-  image: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    width: "100%",
-    height: "100%",
-    objectFit: "cover",
-  },
-  badge: (type) => ({
-    fontSize: "10px",
-    fontWeight: "800",
-    textTransform: "uppercase",
-    padding: "2px 6px",
-    borderRadius: "4px",
-    letterSpacing: "0.5px",
-    color: "#fff",
-    background:
-      type === "single"
-        ? "#1db954"
-        : "rgba(255, 255, 255, 0.15)",
-  }),
-  editionInlineChip: (label) => {
-    const isDeluxe = /deluxe|director'?s cut|expanded|complete|special/i.test(label);
-    const isRemaster = /remaster|anniversary|re-?issue/i.test(label);
-    return {
-      display: "inline-flex",
-      alignItems: "center",
-      fontSize: "9px",
-      fontWeight: "800",
-      textTransform: "uppercase",
-      letterSpacing: "0.5px",
-      padding: "1px 5px",
-      borderRadius: "3px",
-      marginLeft: "6px",
-      verticalAlign: "middle",
-      background: isDeluxe
-        ? "linear-gradient(135deg, rgba(138, 35, 135, 0.4), rgba(233, 64, 87, 0.4))"
-        : isRemaster
-        ? "rgba(0, 168, 255, 0.3)"
-        : "rgba(255, 255, 255, 0.15)",
-      color: isDeluxe ? "#ff758c" : isRemaster ? "#70a1ff" : "var(--spice-subtext)",
-      border: isDeluxe
-        ? "1px solid rgba(233, 64, 87, 0.5)"
-        : isRemaster
-        ? "1px solid rgba(0, 168, 255, 0.5)"
-        : "1px solid rgba(255, 255, 255, 0.2)",
-    };
-  },
-  editionBadge: (isUpgrade) => ({
-    fontSize: "10px",
-    fontWeight: "800",
-    textTransform: "uppercase",
-    padding: "2px 6px",
-    borderRadius: "4px",
-    letterSpacing: "0.5px",
-    color: "#fff",
-    background: isUpgrade
-      ? "linear-gradient(135deg, #8a2387, #e94057, #f27121)"
-      : "rgba(255, 255, 255, 0.12)",
-    border: isUpgrade ? "1px solid rgba(255,255,255,0.3)" : "1px solid rgba(255,255,255,0.15)",
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "4px",
-    whiteSpace: "nowrap",
-    flexShrink: 0,
-    cursor: "pointer",
-    transition: "transform 0.15s ease, background 0.15s ease",
-  }),
-  editionDropdown: {
-    position: "absolute",
-    bottom: "28px",
-    left: "0",
-    right: "0",
-    background: "rgba(20, 20, 20, 0.96)",
-    backdropFilter: "blur(14px)",
-    borderRadius: "8px",
-    border: "1px solid rgba(255, 255, 255, 0.18)",
-    padding: "6px",
-    boxShadow: "0 10px 28px rgba(0, 0, 0, 0.85)",
-    zIndex: 20,
-    display: "flex",
-    flexDirection: "column",
-    gap: "4px",
-    maxHeight: "170px",
-    overflowY: "auto",
-  },
-  editionItem: (isActive) => ({
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: "6px 8px",
-    borderRadius: "4px",
-    background: isActive ? "rgba(255, 255, 255, 0.12)" : "transparent",
-    color: "var(--spice-text)",
-    fontSize: "11px",
-    fontWeight: "600",
-    cursor: "pointer",
-    transition: "background 0.1s ease",
-    textAlign: "left",
-    border: "none",
-    width: "100%",
-  }),
-  albumName: {
-    fontSize: "14px",
-    fontWeight: "700",
-    color: "var(--spice-text)",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
-  artistName: {
-    fontSize: "12px",
-    color: "var(--spice-subtext)",
-    marginTop: "2px",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
-  artistCardName: {
-    fontSize: "14px",
-    fontWeight: "700",
-    color: "var(--spice-text)",
-    textAlign: "center",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    marginTop: "6px",
-  },
-  artistLabel: {
-    fontSize: "12px",
-    color: "var(--spice-subtext)",
-    textAlign: "center",
-    marginTop: "2px",
-  },
-  playBtn: {
-    position: "absolute",
-    bottom: "8px",
-    right: "8px",
-    width: "44px",
-    height: "44px",
-    borderRadius: "50%",
-    background: "#1ed760",
-    border: "none",
-    cursor: "pointer",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    boxShadow: "0 8px 12px rgba(0,0,0,.4)",
-    transition: "transform 0.2s ease, opacity 0.2s ease",
-  },
-  loadingContainer: {
-    display: "flex",
-    flexDirection: "column",
-    justifyContent: "center",
-    alignItems: "center",
-    minHeight: "45vh",
-    gap: "16px",
-    color: "var(--spice-subtext)",
-  },
-};
-
 // ---------------------------------------------------------------------------
 // 7. Components
 // ---------------------------------------------------------------------------
 
-const AlbumCard = React.memo(function AlbumCard({ album, isSaved = false, groupColors = null }) {
-  const [showEditions, setShowEditions] = useState(false);
-  const trackCount = album.trackCount || 0;
+function openUri(uri) {
+  const [, kind, id] = String(uri || "").split(":");
+  if (id) Spicetify.Platform.History.push(`/${kind}/${id}`);
+}
 
-  function handleClick(e) {
-    if (e.target.closest("button") || e.target.closest(".rl-play-btn") || e.target.closest(".rl-card-artist") || e.target.closest(".rl-edition-badge") || showEditions) return;
-    const albumId = album.uri.split(":").pop();
-    Spicetify.Platform.History.push("/album/" + albumId);
-  }
+function EditionsMenu({ album, anchor, onClose }) {
+  const menuRef = useRef(null);
+  const [place, setPlace] = useState({ top: 0, left: 0, visibility: "hidden" });
 
-  function handlePlay(e) {
-    e.stopPropagation();
-    Spicetify.Player.playUri(album.uri);
-  }
+  useEffect(() => {
+    const menu = menuRef.current;
+    const at = anchor.getBoundingClientRect();
+    const { offsetWidth: width, offsetHeight: height } = menu;
+    const below = at.bottom + 6 + height <= window.innerHeight - 8 || at.top < height + 6;
+    setPlace({
+      top: Math.max(8, Math.min(below ? at.bottom + 6 : at.top - height - 6, window.innerHeight - height - 8)),
+      left: Math.max(8, Math.min(at.left, window.innerWidth - width - 8)),
+    });
+    menu.querySelector("button")?.focus({ preventScroll: true });
 
-  function handleEditionClick(e, ed) {
-    e.stopPropagation();
-    setShowEditions(false);
-    const albumId = ed.uri.split(":").pop();
-    Spicetify.Platform.History.push("/album/" + albumId);
-  }
+    const closeOutside = (e) => {
+      if (!menu.contains(e.target) && !anchor.contains(e.target)) onClose();
+    };
+    const closeOnScroll = (e) => {
+      if (!menu.contains(e.target)) onClose();
+    };
+    const closeOnEscape = (e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
+      anchor.focus({ preventScroll: true });
+    };
+    document.addEventListener("pointerdown", closeOutside, true);
+    document.addEventListener("keydown", closeOnEscape, true);
+    window.addEventListener("scroll", closeOnScroll, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside, true);
+      document.removeEventListener("keydown", closeOnEscape, true);
+      window.removeEventListener("scroll", closeOnScroll, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, []);
+
+  return renderInBody(
+    h(
+      "div",
+      {
+        ref: menuRef,
+        className: "rl-menu",
+        style: place,
+        role: "dialog",
+        "aria-label": `Editions of ${album.name}`,
+        // A portal's events still reach the card
+        onClick: (e) => e.stopPropagation(),
+        onKeyDown: (e) => e.stopPropagation(),
+      },
+      album.editions.map((ed) =>
+        h(
+          "div",
+          { key: ed.uri, className: `rl-menu-item${ed.uri === album.uri ? " current" : ""}` },
+          h(
+            "button",
+            {
+              type: "button",
+              onClick: () => {
+                onClose();
+                openUri(ed.uri);
+              },
+            },
+            ed.name,
+            h("span", { className: "rl-sub" }, [ed.trackCount > 0 && `${ed.trackCount} ${ed.trackCount === 1 ? "track" : "tracks"}`, String(ed.releaseDate || "").slice(0, 4)].filter(Boolean).join(" · "))
+          ),
+          ed.isSaved && h(Icon, { name: "check", size: 13 }),
+          h(IconButton, { icon: "play", size: 16, label: `Play ${ed.name}`, onClick: () => Spicetify.Player.playUri(ed.uri) })
+        )
+      )
+    )
+  );
+}
+
+// showSaved: off in Albums, where every card is saved. Only the exact saved album can be removed, not another edition of it.
+const AlbumCard = React.memo(function AlbumCard({ album, isSaved = false, canRemove = false, showSaved = true, groupColors = null }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const chipRef = useRef(null);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+
+  const openArtist = () => {
+    let artistUri = album.artistUri;
+    if (!artistUri && followedArtistCache?.length) {
+      artistUri = followedArtistCache.find((a) => a.name && a.name.toLowerCase() === (album.artist || "").toLowerCase())?.uri;
+    }
+    if (artistUri) openUri(artistUri);
+    else if (album.artist) Spicetify.Platform.History.push("/search/" + encodeURIComponent(album.artist));
+  };
 
   const hasEditions = Boolean(album.editions && album.editions.length > 1);
   const colors = groupColors || getGroupColors();
-  const typeBadge = getTypeBadge(album.type || "album", colors);
+  const type = TYPE_NAMES[album.type] ? album.type : "album";
 
-  return React.createElement(
+  return h(
     "div",
-    {
-      className: "rl-card",
-      "data-uri": album.uri,
-      onClick: handleClick,
-      onMouseLeave: () => setShowEditions(false),
-      title: `${album.name} – ${album.artist}${isSaved ? " (In Library)" : ""}`,
-    },
-    // Artwork container (clean, matching release-list)
-    React.createElement(
+    { className: "rl-card", "data-uri": album.uri, ...linkProps(() => openUri(album.uri)) },
+    h(
       "div",
       { className: "rl-card-artwork-wrapper" },
-      album.imageUrl
-        ? React.createElement("img", {
-            className: "rl-card-artwork",
-            src: album.imageUrl,
-            alt: album.name,
-            loading: "lazy",
-            decoding: "async",
-          })
-        : React.createElement("div", {
-            style: { width: "100%", height: "100%", background: "#181818" },
-          }),
-      // In-Library Checkmark Badge (top right)
-      isSaved &&
-        React.createElement(
-          "div",
-          {
-            className: "rl-in-library-badge",
-            title: "In your Library",
-          },
-          React.createElement(
-            "svg",
-            { width: "13", height: "13", viewBox: "0 0 16 16", fill: "currentColor" },
-            React.createElement("path", {
-              d: "M15.53 2.47a.75.75 0 0 1 0 1.06L4.907 14.153.47 9.716a.75.75 0 0 1 1.06-1.06l3.377 3.376L14.47 2.47a.75.75 0 0 1 1.06 0z",
-            })
-          )
-        ),
-      // Play Button on hover (bottom right)
-      React.createElement(
-        "button",
-        {
-          className: "rl-play-btn",
-          onClick: handlePlay,
-          title: "Play " + album.name,
-          "aria-label": "Play " + album.name,
-        },
-        React.createElement(
-          "svg",
-          { width: "20", height: "20", viewBox: "0 0 24 24", fill: "currentColor" },
-          React.createElement("polygon", { points: "5,3 19,12 5,21" })
-        )
-      )
+      h(Artwork, { src: album.imageUrl, alt: album.name }),
+      showSaved && h(SaveBadge, { saved: isSaved, name: album.name, onToggle: !isSaved || canRemove ? (saved) => toggleSaveAlbum(album.uri, saved) : null }),
+      h(PlayButton, { uri: album.uri, name: album.name })
     ),
-    // Metadata block (matching release-list)
-    React.createElement(
+    h(
       "div",
-      { style: { display: "flex", flexDirection: "column", gap: 4, position: "relative" } },
-      // Title
-      React.createElement(
+      { className: "rl-card-text" },
+      h("div", { className: "rl-card-title", title: album.name }, album.name),
+      h(
         "div",
-        {
-          className: "rl-card-title",
-          title: album.name,
-        },
-        album.name
-      ),
-      // Artist, with the Edition Switcher at the end of the line
-      React.createElement(
-        "div",
-        { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, minWidth: 0 } },
-        React.createElement(
-          "div",
-          {
-            className: "rl-card-artist",
-            onClick: (e) => {
-              e.stopPropagation();
-              let artistUri = album.artistUri;
-              if (!artistUri && followedArtistCache && followedArtistCache.length > 0) {
-                const match = followedArtistCache.find(
-                  (a) => a.name && a.name.toLowerCase() === (album.artist || "").toLowerCase()
-                );
-                if (match) artistUri = match.uri;
-              }
-
-              if (artistUri) {
-                const id = artistUri.split(":").pop();
-                Spicetify.Platform.History.push("/artist/" + id);
-              } else if (album.artist) {
-                Spicetify.Platform.History.push("/search/" + encodeURIComponent(album.artist));
-              }
-            },
-            title: `Go to ${album.artist || "Artist"}'s Spotify page`,
-          },
-          album.artist
-        ),
+        { className: "rl-card-byline" },
+        h("div", { className: "rl-card-artist", title: `Go to ${album.artist || "the artist"}`, ...linkProps(openArtist) }, album.artist),
         hasEditions &&
-          React.createElement(
+          h(
             "button",
             {
+              ref: chipRef,
+              type: "button",
               className: "rl-edition-badge",
-              style: STYLES.editionBadge(album.hasUpgradeAvailable),
+              "aria-expanded": menuOpen,
+              title: album.hasUpgradeAvailable ? "There's a fuller edition than the one you saved" : "Show the editions",
               onClick: (e) => {
                 e.stopPropagation();
-                setShowEditions((prev) => !prev);
+                setMenuOpen(!menuOpen);
               },
-              title: `${album.editions.length} editions – click to view and switch`,
             },
-            React.createElement(
-              "svg",
-              { width: "10", height: "10", viewBox: "0 0 24 24", fill: "currentColor" },
-              React.createElement("path", { d: "M13 2L3 14h9l-1 8 10-12h-9l1-8z" })
-            ),
-            album.hasUpgradeAvailable ? "Deluxe" : `${album.editions.length} Eds ▾`
+            `${album.editions.length} editions`
           )
       ),
-      // Bottom Row: Type badge + track count (left) and release date (right)
-      React.createElement(
-        "div",
-        {
-          style: {
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            marginTop: 6,
-          },
-        },
-        React.createElement(
-          "div",
-          { style: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 } },
-          // Type Badge with exact Release List colors and typography
-          React.createElement(
-            "span",
-            {
-              style: {
-                fontSize: 10,
-                fontWeight: 800,
-                padding: "2px 6px",
-                borderRadius: 4,
-                backgroundColor: typeBadge.bg,
-                color: typeBadge.fg,
-                letterSpacing: "0.5px",
-                whiteSpace: "nowrap",
-                flexShrink: 0,
-              },
-            },
-            typeBadge.label
-          ),
-          trackCount > 1 &&
-            React.createElement(
-              "span",
-              {
-                style: {
-                  fontSize: 11,
-                  color: "rgba(255, 255, 255, 0.5)",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  minWidth: 0,
-                },
-              },
-              `${trackCount} tracks`
-            )
-        ),
-        React.createElement(
-          "span",
-          {
-            style: {
-              fontSize: 12,
-              color: "rgba(255, 255, 255, 0.5)",
-              whiteSpace: "nowrap",
-              flexShrink: 0,
-              marginLeft: 6,
-            },
-          },
-          album.releaseDate || album.year || ""
-        )
-      ),
-      // Edition Dropdown (shown when opened)
-      showEditions &&
-        hasEditions &&
-        React.createElement(
-          "div",
-          {
-            style: STYLES.editionDropdown,
-            onClick: (e) => e.stopPropagation(),
-          },
-          React.createElement(
-            "div",
-            {
-              style: {
-                fontSize: "10px",
-                color: "var(--spice-subtext)",
-                padding: "2px 4px 4px 4px",
-                fontWeight: "800",
-                letterSpacing: "0.5px",
-              },
-            },
-            "AVAILABLE EDITIONS"
-          ),
-          album.editions.map((ed) => {
-            const isCurrent = ed.uri === album.uri;
-            return React.createElement(
-              "button",
-              {
-                key: ed.uri,
-                className: "rl-edition-item",
-                style: STYLES.editionItem(isCurrent),
-                onClick: (e) => handleEditionClick(e, ed),
-                title: `Open ${ed.name}`,
-              },
-              React.createElement(
-                "span",
-                {
-                  style: {
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                    marginRight: "6px",
-                  },
-                },
-                ed.name
-              ),
-              ed.isSaved &&
-                React.createElement(
-                  "span",
-                  { style: { color: "#1ed760", fontSize: "11px", fontWeight: "bold" }, title: "In Library" },
-                  "✓"
-                )
-            );
-          })
-        )
-    )
+      h(CardMeta, {
+        type,
+        color: colors[type] || DEFAULT_GROUP_COLORS[type],
+        parts: [formatCardDate(album.releaseDate || album.year), album.trackCount > 1 && `${album.trackCount} tracks`],
+      })
+    ),
+    menuOpen && chipRef.current && h(EditionsMenu, { album, anchor: chipRef.current, onClose: closeMenu })
   );
 });
 
 const ArtistCard = React.memo(function ArtistCard({ artist, onClick }) {
-  function handlePlay(e) {
-    e.stopPropagation();
-    Spicetify.Player.playUri(artist.uri);
-  }
-
-  function handleOpenSpotifyPage(e) {
-    e.stopPropagation();
-    const id = artist.uri ? artist.uri.split(":").pop() : artist.id;
-    if (id) {
-      Spicetify.Platform.History.push("/artist/" + id);
-    }
-  }
-
-  return React.createElement(
+  return h(
     "div",
-    {
-      className: "rl-card",
-      onClick: (e) => {
-        if (e.target.closest("button") || e.target.closest(".rl-play-btn") || e.target.closest(".rl-card-artist")) return;
-        onClick(artist);
-      },
-      title: `${artist.name} (Click to open discography in Random Library)`,
-    },
-    React.createElement(
+    { className: "rl-card", ...linkProps(() => onClick(artist)) },
+    h(
       "div",
       { className: "rl-card-avatar-wrapper" },
-      artist.imageUrl
-        ? React.createElement("img", {
-            src: artist.imageUrl,
-            alt: artist.name,
-            loading: "lazy",
-            decoding: "async",
-          })
-        : React.createElement("div", {
-            style: { width: "100%", height: "100%", background: "#181818" },
-          }),
-      React.createElement(
-        "button",
-        {
-          className: "rl-play-btn",
-          onClick: handlePlay,
-          title: "Play " + artist.name,
-          "aria-label": "Play " + artist.name,
-        },
-        React.createElement(
-          "svg",
-          { width: "20", height: "20", viewBox: "0 0 24 24", fill: "currentColor" },
-          React.createElement("polygon", { points: "5,3 19,12 5,21" })
-        )
-      )
+      h(Artwork, { src: artist.imageUrl, alt: artist.name }),
+      h(PlayButton, { uri: artist.uri, name: artist.name })
     ),
-    React.createElement(
+    h(
       "div",
-      { style: { display: "flex", flexDirection: "column", gap: 4, alignItems: "center" } },
-      React.createElement(
-        "div",
-        {
-          className: "rl-card-title",
-          style: { width: "100%", textAlign: "center" },
-          title: artist.name,
-        },
-        artist.name
-      ),
-      React.createElement(
-        "div",
-        {
-          className: "rl-card-artist",
-          style: { width: "auto", textAlign: "center", fontSize: 12, color: "rgba(255, 255, 255, 0.5)" },
-          onClick: handleOpenSpotifyPage,
-          title: `Open ${artist.name}'s official Spotify profile`,
-        },
-        "Artist"
-      )
+      { className: "rl-card-text", style: { alignItems: "center" } },
+      h("div", { className: "rl-card-title", title: artist.name }, artist.name),
+      h("div", { className: "rl-card-artist", style: { fontSize: 12 }, title: `Open ${artist.name}'s Spotify page`, ...linkProps(() => openUri(artist.uri || `spotify:artist:${artist.id}`)) }, "Artist")
     )
   );
 });
 
-function FilterPills({ activeFilter, onFilterChange, typeCounts }) {
-  const filters = [
-    { key: "all", label: "All" },
-    { key: "saved", label: "In Library", iconCheck: true },
-    { key: "album", label: "Albums" },
-    { key: "ep", label: "EPs" },
-    { key: "single", label: "Singles" },
-    { key: "has_editions", label: "Alternative Editions", icon: true },
-  ];
-
-  return React.createElement(
-    "div",
-    { style: STYLES.filterPillRow },
-    filters.map((f) => {
-      const active = activeFilter === f.key;
-      const count = typeCounts[f.key] ?? 0;
-      const isZero = count === 0;
-
-      return React.createElement(
-        "button",
-        {
-          key: f.key,
-          className: `rl-filter-pill ${active ? "active" : ""}`,
-          style: {
-            ...STYLES.pill(active),
-            ...(isZero && !active ? { opacity: 0.55 } : {}),
-            ...(f.key === "saved" && !active
-              ? {
-                  border: isZero ? "1px solid rgba(255, 255, 255, 0.08)" : "1px solid rgba(30, 215, 96, 0.4)",
-                  background: isZero ? "transparent" : "rgba(30, 215, 96, 0.08)",
-                  color: isZero ? "var(--spice-subtext)" : "#1ed760",
-                }
-              : {}),
-            ...(f.key === "has_editions" && !active
-              ? {
-                  border: isZero ? "1px solid rgba(255, 255, 255, 0.08)" : "1px solid rgba(233, 64, 87, 0.4)",
-                  background: isZero ? "transparent" : "rgba(233, 64, 87, 0.08)",
-                  color: isZero ? "var(--spice-subtext)" : "#ff758c",
-                }
-              : {}),
-          },
-          onClick: () => onFilterChange(f.key),
-          title: `${f.label} (${count})`,
-        },
-        f.icon && React.createElement(
-          "svg",
-          { width: "12", height: "12", viewBox: "0 0 24 24", fill: "currentColor" },
-          React.createElement("path", { d: "M13 2L3 14h9l-1 8 10-12h-9l1-8z" })
-        ),
-        f.iconCheck && React.createElement(
-          "svg",
-          {
-            width: "12",
-            height: "12",
-            viewBox: "0 0 16 16",
-            fill: "currentColor",
-            style: { marginRight: "4px" },
-          },
-          React.createElement("path", {
-            d: "M15.53 2.47a.75.75 0 0 1 0 1.06L4.907 14.153.47 9.716a.75.75 0 0 1 1.06-1.06l3.377 3.376L14.47 2.47a.75.75 0 0 1 1.06 0z",
-          })
-        ),
-        f.label,
-        React.createElement("span", { style: STYLES.pillCount(active) }, count)
-      );
-    })
-  );
-}
-
-// Settings Modal Component
-function SettingsModal({ onClose, groupColors, onGroupColorsChange }) {
-  const [localColors, setLocalColors] = useState(groupColors);
-  const [syncWithReleaseList, setSyncWithReleaseList] = useState(() => {
-    const s = getStoredSettings();
-    return s.syncWithReleaseList !== false;
-  });
-  const [isClearing, setIsClearing] = useState(false);
+function RandomLibrarySettings({ onClose, groupColors, onGroupColorsChange, onClearCache }) {
+  const [followReleaseList, setFollowReleaseList] = useState(() => getStoredSettings().syncWithReleaseList !== false);
   const [isWebSyncing, setIsWebSyncing] = useState(false);
   const [webSyncUrl, setWebSyncUrl] = useState(getWebSyncUrl);
   const [webSyncMode, setWebSyncMode] = useState(null);
@@ -2290,41 +1761,16 @@ function SettingsModal({ onClose, groupColors, onGroupColorsChange }) {
     };
   }, [webSyncUrl]);
 
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
-
-  const handleColorChange = (key, val) => {
-    const updated = { ...localColors, [key]: val };
-    setLocalColors(updated);
+  const handleColorChange = (key, color) => {
+    const updated = { ...groupColors, [key]: color };
+    saveStoredSettings({ syncWithReleaseList: false, groupColors: updated });
     onGroupColorsChange(updated);
-    saveStoredSettings({
-      syncWithReleaseList: false,
-      groupColors: updated,
-    });
-    setSyncWithReleaseList(false);
   };
 
-  const handleToggleSync = (val) => {
-    setSyncWithReleaseList(val);
-    if (val) {
-      const rlColors = getGroupColors();
-      setLocalColors(rlColors);
-      onGroupColorsChange(rlColors);
-      saveStoredSettings({
-        syncWithReleaseList: true,
-        groupColors: rlColors,
-      });
-    } else {
-      saveStoredSettings({
-        syncWithReleaseList: false,
-        groupColors: localColors,
-      });
-    }
+  const handleFollow = (follow) => {
+    setFollowReleaseList(follow);
+    saveStoredSettings({ syncWithReleaseList: follow, groupColors });
+    if (follow) onGroupColorsChange(getGroupColors());
   };
 
   // Pushes the library already loaded in the app; no Spotify requests unless nothing is loaded yet
@@ -2339,184 +1785,44 @@ function SettingsModal({ onClose, groupColors, onGroupColorsChange }) {
     }
   };
 
-  const handleClearCache = async () => {
-    setIsClearing(true);
-    try {
-      Spicetify.LocalStorage.remove("random-library:cache:albums");
-      Spicetify.LocalStorage.remove("random-library:cache:artists");
-      Spicetify.showNotification?.("Local cache cleared!");
-      setTimeout(() => {
-        window.location.reload();
-      }, 500);
-    } catch {
-      setIsClearing(false);
-    }
-  };
-
-  const modalNode = React.createElement(
-    "div",
-    {
-      className: "rl-modal-backdrop",
-      onClick: (e) => {
-        if (e.target === e.currentTarget) onClose();
-      },
-    },
-    React.createElement(
-      "div",
-      { className: "rl-modal-card" },
-      // Header
-      React.createElement(
-        "div",
-        {
-          style: {
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "16px 22px",
-            borderBottom: "1px solid rgba(255,255,255,0.08)",
-            background: "#202020",
-            flexShrink: 0,
-          },
-        },
-        React.createElement("h2", { style: { margin: 0, fontSize: 18, fontWeight: 700 } }, "Random Library Settings"),
-        React.createElement(
-          "button",
-          {
-            onClick: onClose,
-            style: {
-              background: "transparent",
-              border: "none",
-              color: "rgba(255,255,255,0.7)",
-              fontSize: "18px",
-              cursor: "pointer",
-              padding: "4px 8px",
-              borderRadius: "4px",
-            },
-          },
-          "\u2715"
-        )
-      ),
-      // Body
-      React.createElement(
-        "div",
-        { className: "rl-modal-body" },
-        // Section 1: Badge Colors Customization
-        React.createElement(
-          "div",
-          { style: { display: "flex", flexDirection: "column", gap: 14 } },
-          React.createElement("h3", { style: { margin: 0, fontSize: 15, fontWeight: 700, color: "#fff" } }, "Badge Colors"),
-          React.createElement(
-            "p",
-            { style: { margin: 0, fontSize: 12, color: "rgba(255,255,255,0.6)" } },
-            "Customize the badge pill colors for albums, EPs and singles across cards."
-          ),
-          // Sync toggle
-          React.createElement(
+  return h(SettingsWindow, {
+    title: "Random Library",
+    onClose,
+    sections: [
+      {
+        id: "colors",
+        name: "Colors",
+        content: [
+          h("p", { key: "hint", className: "rl-hint" }, "The dots on cards."),
+          h(
             "label",
-            {
-              style: {
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                fontSize: 13,
-                cursor: "pointer",
-                padding: "8px 12px",
-                background: "rgba(255,255,255,0.04)",
-                borderRadius: 6,
-                border: "1px solid rgba(255,255,255,0.08)",
-              },
-            },
-            React.createElement("input", {
-              type: "checkbox",
-              checked: syncWithReleaseList,
-              onChange: (e) => handleToggleSync(e.target.checked),
-              style: { cursor: "pointer" },
-            }),
-            React.createElement("span", null, "Sync badge colors with Release List settings")
+            { key: "follow", className: "rl-row", style: { cursor: "pointer" } },
+            h("input", { type: "checkbox", checked: followReleaseList, onChange: (e) => handleFollow(e.target.checked) }),
+            "Same colors as Release List"
           ),
-          // Color Pickers
-          React.createElement(
-            "div",
-            { style: { display: "flex", flexDirection: "column", gap: 10, opacity: syncWithReleaseList ? 0.6 : 1 } },
-            [
-              { key: "album", label: "Albums" },
-              { key: "ep", label: "EPs" },
-              { key: "single", label: "Singles" },
-            ].map(({ key, label }) =>
-              React.createElement(
-                "div",
-                {
-                  key,
-                  style: {
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    padding: "10px 14px",
-                    background: "rgba(255,255,255,0.04)",
-                    borderRadius: 6,
-                  },
-                },
-                React.createElement(
-                  "div",
-                  { style: { display: "flex", alignItems: "center", gap: 10 } },
-                  React.createElement(
-                    "span",
-                    {
-                      style: {
-                        fontSize: 10,
-                        fontWeight: 800,
-                        padding: "2px 6px",
-                        borderRadius: 4,
-                        backgroundColor: localColors[key],
-                        color: getContrastYIQ(localColors[key]),
-                        letterSpacing: "0.5px",
-                      },
-                    },
-                    TYPE_LABELS[key]
-                  ),
-                  React.createElement("span", { style: { fontSize: 13, fontWeight: 600 } }, label)
-                ),
-                React.createElement(
-                  "div",
-                  { style: { display: "flex", alignItems: "center", gap: 8 } },
-                  React.createElement("input", {
-                    type: "color",
-                    className: "rl-color-picker",
-                    value: localColors[key],
-                    disabled: syncWithReleaseList,
-                    onChange: (e) => handleColorChange(key, e.target.value),
-                  }),
-                  React.createElement("input", {
-                    type: "text",
-                    className: "rl-color-hex",
-                    value: localColors[key],
-                    disabled: syncWithReleaseList,
-                    onChange: (e) => handleColorChange(key, e.target.value),
-                  })
-                )
-              )
-            )
-          )
-        ),
-        // Section 2: Web Sync
-        React.createElement(
-          "div",
-          {
-            style: {
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-              borderTop: "1px solid rgba(255,255,255,0.08)",
-              paddingTop: 16,
-            },
-          },
-          React.createElement("h3", { style: { margin: 0, fontSize: 15, fontWeight: 700, color: "#fff" } }, "Web Sync"),
-          React.createElement(
-            "div",
-            { style: { display: "flex", gap: 8, alignItems: "center" } },
-            React.createElement("input", {
-              className: "rl-url-input",
+          ...RELEASE_TYPES.map((type) =>
+            h(ColorRow, {
+              key: type,
+              label: `${TYPE_NAMES[type]}s`,
+              color: groupColors[type] || DEFAULT_GROUP_COLORS[type],
+              defaultColor: DEFAULT_GROUP_COLORS[type],
+              disabled: followReleaseList,
+              onChange: (color) => handleColorChange(type, color),
+            })
+          ),
+        ],
+      },
+      {
+        id: "web",
+        name: "Web Sync",
+        content: [
+          h(
+            "label",
+            { key: "url", className: "rl-field" },
+            "Spicetify Library address (optional)",
+            h("input", {
               type: "url",
+              className: "rl-input",
               placeholder: "http://192.168.1.100:8081",
               autoCapitalize: "off",
               autoCorrect: "off",
@@ -2527,122 +1833,43 @@ function SettingsModal({ onClose, groupColors, onGroupColorsChange }) {
                 setWebSyncUrl(getWebSyncUrl());
               },
             }),
-            webSyncMode !== "read-only" &&
-              React.createElement(
-                "button",
-                {
-                  className: "rl-action-btn",
-                  style: { ...STYLES.actionBtn, fontSize: 12, padding: "6px 14px", flexShrink: 0 },
-                  onClick: handleWebSync,
-                  disabled: isWebSyncing,
-                },
-                isWebSyncing ? "Syncing..." : "Sync Now"
-              )
-          ),
-          React.createElement(
-            "div",
-            { style: { fontSize: 12, color: "rgba(255,255,255,0.6)" } },
-            webSyncMode === "read-only"
-              ? "Read-only address: this device loads saved albums from it and never pushes. Use the sync port address to push from here. Shared with Release List."
-              : webSyncMode === "unreachable"
+            h(
+              "p",
+              { className: "rl-hint" },
+              webSyncMode === "read-only"
+                ? "Read-only address: this device loads saved albums from it and never pushes. Use the sync port address to push from here. Shared with Release List."
+                : webSyncMode === "unreachable"
                 ? "Can't reach this address. Check that Spicetify Library is running. Shared with Release List."
-                : "Optional. Address of a Spicetify Library sync endpoint. Refresh and Sync Now push your saved albums and followed artists to it. Shared with Release List."
+                : "Address of a Spicetify Library sync endpoint; Refresh and Sync now push your saved albums and followed artists to it. Shared with Release List."
+            )
+          ),
+          webSyncMode !== "read-only" &&
+            h("div", { key: "push" }, h("button", { type: "button", className: "rl-btn", disabled: isWebSyncing, onClick: handleWebSync }, isWebSyncing ? "Syncing…" : "Sync now")),
+        ],
+      },
+      {
+        id: "storage",
+        name: "Storage",
+        content: h(
+          "div",
+          null,
+          h(ConfirmButton, {
+            label: "Clear cache",
+            confirmLabel: "Click again to clear the cache",
+            onConfirm: () => {
+              onClearCache();
+              Spicetify.showNotification?.("Cache cleared.");
+            },
+          }),
+          h(
+            "p",
+            { className: "rl-hint", style: { marginTop: 8 } },
+            "Forgets stored release dates and track counts and the Random Artist history. Dates are looked up again, from Release List and Web Sync first and then from Spotify, one request for each album left."
           )
         ),
-        // Section 3: Cache Management
-        React.createElement(
-          "div",
-          {
-            style: {
-              display: "flex",
-              flexDirection: "column",
-              gap: 12,
-              borderTop: "1px solid rgba(255,255,255,0.08)",
-              paddingTop: 16,
-            },
-          },
-          React.createElement("h3", { style: { margin: 0, fontSize: 15, fontWeight: 700, color: "#fff" } }, "Cache Management"),
-          React.createElement(
-            "div",
-            {
-              style: {
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                padding: "10px 14px",
-                background: "rgba(255,255,255,0.04)",
-                borderRadius: 6,
-              },
-            },
-            React.createElement(
-              "div",
-              null,
-              React.createElement("div", { style: { fontSize: 13, fontWeight: 600 } }, "Reset Local Cache"),
-              React.createElement(
-                "div",
-                { style: { fontSize: 12, color: "rgba(255,255,255,0.6)", marginTop: 2 } },
-                "Clear cached library data and followed artists"
-              )
-            ),
-            React.createElement(
-              "button",
-              {
-                className: "rl-action-btn",
-                style: {
-                  ...STYLES.actionBtn,
-                  fontSize: 12,
-                  padding: "6px 14px",
-                  borderColor: "rgba(239, 68, 68, 0.4)",
-                  color: "#ef4444",
-                },
-                onClick: handleClearCache,
-                disabled: isClearing,
-              },
-              isClearing ? "Clearing..." : "Clear Cache"
-            )
-          )
-        )
-      ),
-      // Footer
-      React.createElement(
-        "div",
-        {
-          style: {
-            display: "flex",
-            justifyContent: "flex-end",
-            padding: "12px 22px",
-            borderTop: "1px solid rgba(255,255,255,0.08)",
-            background: "#1c1c1c",
-            flexShrink: 0,
-          },
-        },
-        React.createElement(
-          "button",
-          {
-            className: "rl-filter-pill active",
-            style: {
-              background: "#1ed760",
-              color: "#000",
-              border: "none",
-              borderRadius: "500px",
-              padding: "7px 18px",
-              fontSize: "13px",
-              fontWeight: 700,
-              cursor: "pointer",
-            },
-            onClick: onClose,
-          },
-          "Done"
-        )
-      )
-    )
-  );
-
-  const reactDOM = Spicetify.ReactDOM || (typeof ReactDOM !== "undefined" ? ReactDOM : null);
-  if (reactDOM && typeof reactDOM.createPortal === "function" && typeof document !== "undefined" && document.body) {
-    return reactDOM.createPortal(modalNode, document.body);
-  }
-  return modalNode;
+      },
+    ],
+  });
 }
 
 // Module-level caches for search, sort, and navigation history persistence
@@ -2662,7 +1889,6 @@ function RandomLibraryApp() {
   const [showSettings, setShowSettings] = useState(false);
   const [groupColors, setGroupColors] = useState(() => getGroupColors());
 
-  const sentinelRef = useRef(null);
   const [visibleCount, setVisibleCount] = useState(INITIAL_BATCH_SIZE);
 
   const [mode, setMode] = useState(() => {
@@ -2747,7 +1973,7 @@ function RandomLibraryApp() {
     () => Spicetify.LocalStorage.get(STORAGE_DISCOVER_SAVED) === "true"
   );
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !(savedAlbumCache?.length && followedArtistCache?.length));
   const [error, setError] = useState(null);
 
   // Persisted release filter (persists across random artist rolls!)
@@ -3086,23 +2312,20 @@ function RandomLibraryApp() {
     };
   }, []);
 
-  // Random Artist Pick (persists active release filter & pushes to history!)
-  const handlePickRandomArtist = useCallback(() => {
-    if (!followedArtists || followedArtists.length === 0) return;
-    const randomArtist = followedArtists[Math.floor(Math.random() * followedArtists.length)];
-    handleOpenArtist(randomArtist, true);
-  }, [followedArtists, handleOpenArtist]);
+  // Random Artist Pick (from the artists shown, or all of them while one is open; keeps the release filter)
+  const handlePickRandomArtist = () => {
+    const pool = selectedArtist ? followedArtists : displayedArtists;
+    if (pool.length > 0) handleOpenArtist(pool[Math.floor(Math.random() * pool.length)], true);
+  };
 
-  // Random Album Pick (picks and opens a random saved album!)
-  const handlePickRandomAlbum = useCallback(() => {
-    if (!savedAlbums || savedAlbums.length === 0) return;
-    const randomAlbum = savedAlbums[Math.floor(Math.random() * savedAlbums.length)];
-    const albumId = getSpotifyId(randomAlbum.uri);
-    if (albumId) Spicetify.Platform.History.push("/album/" + albumId);
-  }, [savedAlbums]);
+  // Random Album Pick (from the albums shown)
+  const handlePickRandomAlbum = () => {
+    const pick = displayedSavedAlbums[Math.floor(Math.random() * displayedSavedAlbums.length)];
+    if (pick) openUri(pick.uri);
+  };
 
-  // Reshuffle
-  const handleReshuffle = useCallback(() => {
+  // Reshuffle (and back to the shuffled order when another sort is chosen)
+  const handleReshuffle = () => {
     if (mode === "albums") {
       const fresh = fisherYatesShuffle(savedAlbums);
       savedShuffledCache = fresh;
@@ -3116,7 +2339,26 @@ function RandomLibraryApp() {
       followedArtistShuffledCache = fresh;
       setFollowedArtistsShuffled(fresh);
     }
-  }, [mode, savedAlbums, followedArtists, discoverReleases]);
+    handleSort("shuffle");
+  };
+
+  const handleSort = (value) => {
+    setSortBy(value);
+    cachedSortBy = value;
+  };
+
+  const handleClearCache = () => {
+    loadAlbumMeta().clear();
+    for (const key of [STORAGE_ALBUM_META, STORAGE_HISTORY_STACK, STORAGE_HISTORY_INDEX]) Spicetify.LocalStorage.remove(key);
+    artistDiscographyCache.clear();
+    const stack = selectedArtist ? [selectedArtist] : [];
+    setHistoryStack(stack);
+    setHistoryIndex(stack.length - 1);
+    cachedHistoryStack = stack;
+    cachedHistoryIndex = stack.length - 1;
+    setAlbumMetaVersion((v) => v + 1);
+    enrichSavedAlbums(savedAlbums);
+  };
 
   // Saved album release dates & track counts (filled in the background)
   useEffect(() => {
@@ -3189,6 +2431,7 @@ function RandomLibraryApp() {
     const source = sortBy === "shuffle" ? discoverShuffled : discoverReleases;
     return source.map((r) => ({
       ...r,
+      editions: r.editions?.map((e) => ({ ...e, isSaved: savedUriSet.has(e.uri) })),
       isSaved:
         savedNameSet.has(r.savedKey) ||
         (r.editions ? r.editions.some((e) => savedUriSet.has(e.uri)) : savedUriSet.has(r.uri)),
@@ -3262,6 +2505,7 @@ function RandomLibraryApp() {
         imageUrl: album.imageUrl,
         type: album.type || "album",
         releaseDate: album.releaseDate || "",
+        trackCount: album.trackCount || 0,
         editionLabel: edition.label,
         isDeluxe: edition.isDeluxe,
         isRemaster: edition.isRemaster,
@@ -3391,109 +2635,13 @@ function RandomLibraryApp() {
     ? displayedDiscover.length
     : displayedArtists.length;
 
-  const currentVisibleCount = selectedArtist
-    ? visibleArtistReleases.length
-    : mode === "albums"
-    ? visibleSavedAlbums.length
-    : mode === "discover"
-    ? visibleDiscover.length
-    : visibleArtists.length;
+  const sentinelRef = useLoadMore(visibleCount, currentTotalCount, () => setVisibleCount((prev) => Math.min(prev + LOAD_MORE_STEP, currentTotalCount)));
 
-  // IntersectionObserver for seamless infinite scrolling near bottom
-  useEffect(() => {
-    if (!sentinelRef.current) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) {
-          setVisibleCount((prev) => {
-            if (prev < currentTotalCount) {
-              return Math.min(prev + LOAD_MORE_STEP, currentTotalCount);
-            }
-            return prev;
-          });
-        }
-      },
-      { rootMargin: "2000px" }
-    );
-    observer.observe(sentinelRef.current);
-    return () => observer.disconnect();
-  }, [currentTotalCount]);
-
-  const renderPaginationFooter = () => {
-    if (currentTotalCount === 0) return null;
-    return React.createElement(
-      "div",
-      {
-        style: {
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: "12px",
-          marginTop: "32px",
-          marginBottom: "32px",
-        },
-      },
-      // Sentinel element for IntersectionObserver
-      visibleCount < currentTotalCount &&
-        React.createElement("div", { ref: sentinelRef, style: { height: 1, width: "100%" } }),
-
-      // Status Count Counter
-      React.createElement(
-        "div",
-        { style: { fontSize: "13px", color: "var(--spice-subtext, rgba(255, 255, 255, 0.6))", fontWeight: 500 } },
-        `Showing ${currentVisibleCount} of ${currentTotalCount} ${
-          selectedArtist ? "releases" : mode === "albums" ? "saved albums" : mode === "discover" ? (discoverIncludeSaved ? "releases" : "unsaved releases") : "artists"
-        }`
-      ),
-
-      // Manual Load More / Show All Buttons
-      visibleCount < currentTotalCount &&
-        React.createElement(
-          "div",
-          { style: { display: "flex", gap: "10px" } },
-          React.createElement(
-            "button",
-            {
-              className: "rl-filter-pill active",
-              style: {
-                background: "#1ed760",
-                color: "#000",
-                border: "none",
-                borderRadius: "500px",
-                padding: "8px 22px",
-                fontSize: "13px",
-                fontWeight: 700,
-                cursor: "pointer",
-              },
-              onClick: () =>
-                setVisibleCount((prev) => Math.min(prev + LOAD_MORE_STEP, currentTotalCount)),
-            },
-            `Load More (+${Math.min(LOAD_MORE_STEP, currentTotalCount - visibleCount)})`
-          ),
-          React.createElement(
-            "button",
-            {
-              className: "rl-filter-pill",
-              style: {
-                background: "rgba(255, 255, 255, 0.08)",
-                color: "#fff",
-                border: "1px solid rgba(255, 255, 255, 0.15)",
-                borderRadius: "500px",
-                padding: "8px 18px",
-                fontSize: "13px",
-                fontWeight: 600,
-                cursor: "pointer",
-              },
-              onClick: () => setVisibleCount(currentTotalCount),
-            },
-            "Show All"
-          )
-        )
-    );
-  };
+  const renderEnd = () =>
+    currentTotalCount > 0 &&
+    h("div", { ref: sentinelRef, className: "rl-end" }, visibleCount < currentTotalCount ? `Showing ${visibleCount} of ${currentTotalCount}` : "");
 
   const hasArtistFilters = artistSearchQuery.trim() !== "" || releaseFilter !== "all";
-  const hasMainFilters = mainSearchQuery.trim() !== "" || sortBy !== "shuffle";
 
   function handleClearArtistFilters() {
     setArtistSearchQuery("");
@@ -3514,799 +2662,194 @@ function RandomLibraryApp() {
     const artists = [...byArtist.values()];
     const releases = artists[Math.floor(Math.random() * artists.length)];
     const pick = releases[Math.floor(Math.random() * releases.length)];
-    const albumId = getSpotifyId(pick.uri);
-    if (albumId) Spicetify.Platform.History.push("/album/" + albumId);
+    openUri(pick.uri);
   }
 
-  function handleClearMainFilters() {
-    setMainSearchQuery("");
-    cachedMainSearchQuery = "";
-    setSortBy("shuffle");
-    cachedSortBy = "shuffle";
+  function showAllDiscoverTypes() {
+    setDiscoverTypes(RELEASE_TYPES);
+    Spicetify.LocalStorage.set(STORAGE_DISCOVER_TYPES, JSON.stringify(RELEASE_TYPES));
   }
 
-  if (loading) {
-    return React.createElement(
-      "div",
-      { style: STYLES.loadingContainer },
-      React.createElement("div", { style: { fontSize: "16px" } }, "Loading your library\u2026")
-    );
-  }
-
-  if (error) {
-    return React.createElement(
-      "div",
-      { style: { ...STYLES.loadingContainer, color: "#f15e6c" } },
-      "Error: " + error
-    );
-  }
-
-  const renderSettingsBtn = () =>
-    React.createElement(
-      "button",
-      {
-        className: "rl-action-btn",
-        style: STYLES.actionBtn,
-        onClick: () => setShowSettings(true),
-        title: "Random Library Settings",
-        "aria-label": "Settings",
-      },
-      React.createElement(
-        "svg",
-        { width: "15", height: "15", viewBox: "0 0 24 24", fill: "currentColor" },
-        React.createElement("path", {
-          d: "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z",
-        })
-      ),
-      "Settings"
-    );
-
-  return React.createElement(
-    "div",
-    { style: STYLES.page },
-
-    // Header
-    React.createElement(
-      "div",
-      { style: STYLES.header },
-      // Left: Title and Mode Toggles on one row, Subtitle below (its length never moves the toggles)
-      React.createElement(
-        "div",
-        { style: STYLES.titleGroup },
-        React.createElement(
-          "div",
-          { style: { display: "flex", alignItems: "center", gap: "24px", flexWrap: "wrap" } },
-          React.createElement("div", { style: STYLES.title }, "Random Library"),
-          // Standardized Mode switch pills
-          React.createElement(
-            "div",
-            { style: STYLES.modeToggleGroup },
-            React.createElement(
-              "button",
-              {
-                className: `rl-mode-btn ${mode === "albums" ? "active" : ""}`,
-                style: STYLES.modeBtn(mode === "albums"),
-                onClick: () => handleModeChange("albums"),
-              },
-              "Albums"
-            ),
-            React.createElement(
-              "button",
-              {
-                className: `rl-mode-btn ${mode === "artists" ? "active" : ""}`,
-                style: STYLES.modeBtn(mode === "artists"),
-                onClick: () => handleModeChange("artists"),
-              },
-              "Artists"
-            ),
-            React.createElement(
-              "button",
-              {
-                className: `rl-mode-btn ${mode === "discover" ? "active" : ""}`,
-                style: STYLES.modeBtn(mode === "discover"),
-                onClick: () => handleModeChange("discover"),
-                title: "Releases from followed artists that are not in your library",
-              },
-              "Discover"
-            )
-          )
-        ),
-        React.createElement(
-          "div",
-          { style: STYLES.subtitle },
-          selectedArtist
-            ? `${displayedArtistReleases.length} releases for ${selectedArtist.name}`
-            : mode === "albums"
-            ? `${displayedSavedAlbums.length} saved albums ${sortBy === "shuffle" ? "shuffled" : "listed"}` +
-              (albumMetaProgress.known < albumMetaProgress.total
-                ? ` \u00b7 loading release dates ${albumMetaProgress.known}/${albumMetaProgress.total}`
-                : "")
-            : mode === "discover"
-            ? `${displayedDiscover.length} releases${discoverIncludeSaved ? "" : " not in your library"} ${sortBy === "shuffle" ? "shuffled" : "listed"}`
-            : `${displayedArtists.length} followed artists ${sortBy === "shuffle" ? "shuffled" : "listed"}`
-        )
-      ),
-
-      // Right: Action buttons (Symmetric)
-      React.createElement(
-        "div",
-        { style: STYLES.headerControls },
-        // Random Album Button (in Albums and Discover modes)
-        (mode === "albums" || mode === "discover") && React.createElement(
-          "button",
-          {
-            style: STYLES.actionBtn,
-            onClick: mode === "discover" ? handlePickRandomDiscover : handlePickRandomAlbum,
-          },
-          React.createElement(
-            "svg",
-            { width: "16", height: "16", viewBox: "0 0 24 24", fill: "currentColor" },
-            React.createElement("path", {
-              d: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 14.5c-2.49 0-4.5-2.01-4.5-4.5S9.51 7.5 12 7.5s4.5 2.01 4.5 4.5-2.01 4.5-4.5 4.5zm0-5.5c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1z",
-            })
-          ),
-          "Random Album"
-        ),
-
-        // Random Artist Button (in Artists mode) with in-app History navigation
-        mode === "artists" && React.createElement(
-          "div",
-          { style: { display: "flex", alignItems: "center", gap: "6px" } },
-          historyStack.length > 1 && React.createElement(
-            "div",
-            { style: STYLES.historyNavGroup },
-            React.createElement(
-              "button",
-              {
-                style: STYLES.historyBtn(canGoBack),
-                onClick: handleHistoryBack,
-                disabled: !canGoBack,
-                title: canGoBack ? `Previous: ${historyStack[historyIndex - 1]?.name}` : "No previous history",
-                "aria-label": "Previous Artist",
-              },
-              React.createElement(
-                "svg",
-                { width: "16", height: "16", viewBox: "0 0 24 24", fill: "currentColor" },
-                React.createElement("path", { d: "M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" })
-              )
-            ),
-            React.createElement(
-              "button",
-              {
-                style: STYLES.historyBtn(canGoForward),
-                onClick: handleHistoryForward,
-                disabled: !canGoForward,
-                title: canGoForward ? `Next: ${historyStack[historyIndex + 1]?.name}` : "No forward history",
-                "aria-label": "Next Artist",
-              },
-              React.createElement(
-                "svg",
-                { width: "16", height: "16", viewBox: "0 0 24 24", fill: "currentColor" },
-                React.createElement("path", { d: "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" })
-              )
-            )
-          ),
-          React.createElement(
-            "button",
-            {
-              style: STYLES.actionBtn,
-              onClick: handlePickRandomArtist,
-            },
-            React.createElement(
-              "svg",
-              { width: "16", height: "16", viewBox: "0 0 24 24", fill: "currentColor" },
-              React.createElement("path", {
-                d: "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z",
-              })
-            ),
-            "Random Artist"
-          )
-        ),
-
-        // Refresh / Sync button
-        React.createElement(
-          "button",
-          {
-            className: "rl-action-btn",
-            style: {
-              ...STYLES.actionBtn,
-              opacity: refreshing ? 0.6 : 1,
-              cursor: refreshing ? "default" : "pointer",
-            },
-            onClick: handleRefresh,
-            disabled: refreshing,
-            title: "Sync latest library & artist changes",
-            "aria-label": "Refresh Library",
-          },
-          React.createElement(
-            "svg",
-            {
-              width: "14",
-              height: "14",
-              viewBox: "0 0 24 24",
-              fill: "currentColor",
-              style: {
-                animation: refreshing ? "rl-spin 0.8s linear infinite" : "none",
-                display: "block",
-              },
-            },
-            React.createElement("path", {
-              d: "M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z",
-            })
-          ),
-          refreshing ? "Syncing\u2026" : "Refresh"
-        ),
-
-        // Shuffle button
-        React.createElement(
-          "button",
-          {
-            style: STYLES.shuffleBtn,
-            onClick: handleReshuffle,
-            onMouseDown: (e) => { e.currentTarget.style.transform = "scale(0.95)"; },
-            onMouseUp: (e) => { e.currentTarget.style.transform = "scale(1)"; },
-            onMouseLeave: (e) => { e.currentTarget.style.transform = "scale(1)"; },
-          },
-          React.createElement(
-            "svg",
-            { width: "16", height: "16", viewBox: "0 0 16 16", fill: "currentColor" },
-            React.createElement("path", {
-              d: "M4.5 6.8l.7-.8C4.1 4.7 2.5 4 .9 4v1c1.3 0 2.6.6 3.5 1.6l.1.2zm7.5 4.7c-1.2 0-2.3-.5-3.2-1.3l-.6.8c1 1 2.4 1.5 3.8 1.5V14l3.5-2-3.5-2v1.5zm0-6V7l3.5-2L12 3v1.5c-1.6 0-3.2.7-4.2 2l-3.4 3.9c-.9 1-2.2 1.6-3.5 1.6v1c1.6 0 3.2-.7 4.2-2l3.4-3.9c.9-1 2.2-1.6 3.5-1.6z",
-            })
-          ),
-          "Shuffle"
-        )
-      )
-    ),
-
-    // -----------------------------------------------------------------------
-    // VIEW 1: Specific Artist Discography (When an artist is selected)
-    // -----------------------------------------------------------------------
-    selectedArtist && React.createElement(
-      "div",
-      null,
-      // Top navigation bar with Back button and In-app History Navigation
-      React.createElement(
-        "div",
-        { style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "16px" } },
-        React.createElement(
-          "button",
-          {
-            style: STYLES.backBtn,
-            onClick: handleCloseArtist,
-          },
-          React.createElement(
-            "svg",
-            { width: "16", height: "16", viewBox: "0 0 24 24", fill: "currentColor" },
-            React.createElement("path", { d: "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" })
-          ),
-          "Back to Artists"
-        ),
-        historyStack.length > 1 && React.createElement(
-          "div",
-          { style: { display: "flex", alignItems: "center", gap: "8px" } },
-          React.createElement(
-            "span",
-            { style: { fontSize: "11px", color: "var(--spice-subtext)", fontWeight: "600" } },
-            `${historyIndex + 1} of ${historyStack.length}`
-          ),
-          React.createElement(
-            "div",
-            { style: STYLES.historyNavGroup },
-            React.createElement(
-              "button",
-              {
-                style: STYLES.historyBtn(canGoBack),
-                onClick: handleHistoryBack,
-                disabled: !canGoBack,
-                title: canGoBack ? `Previous: ${historyStack[historyIndex - 1]?.name}` : "No previous artist",
-                "aria-label": "Previous Artist",
-              },
-              React.createElement(
-                "svg",
-                { width: "16", height: "16", viewBox: "0 0 24 24", fill: "currentColor" },
-                React.createElement("path", { d: "M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" })
-              )
-            ),
-            React.createElement(
-              "button",
-              {
-                style: STYLES.historyBtn(canGoForward),
-                onClick: handleHistoryForward,
-                disabled: !canGoForward,
-                title: canGoForward ? `Next: ${historyStack[historyIndex + 1]?.name}` : "No forward history",
-                "aria-label": "Next Artist",
-              },
-              React.createElement(
-                "svg",
-                { width: "16", height: "16", viewBox: "0 0 24 24", fill: "currentColor" },
-                React.createElement("path", { d: "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" })
-              )
-            )
-          )
-        )
-      ),
-
-      // Artist Banner
-      React.createElement(
-        "div",
-        { style: STYLES.artistBanner },
-        selectedArtist.imageUrl && React.createElement("img", {
-          src: selectedArtist.imageUrl,
-          alt: selectedArtist.name,
-          style: { ...STYLES.artistBannerAvatar, cursor: "pointer" },
-          onClick: () => {
-            const id = selectedArtist.uri ? selectedArtist.uri.split(":").pop() : selectedArtist.id;
-            if (id) Spicetify.Platform.History.push("/artist/" + id);
-          },
-          title: `Go to ${selectedArtist.name}'s Spotify profile`,
-        }),
-        React.createElement(
-          "div",
-          { style: { flex: 1 } },
-          React.createElement(
-            "div",
-            {
-              className: "rl-banner-artist-link",
-              style: { ...STYLES.artistBannerName, cursor: "pointer", display: "inline-block" },
-              onClick: () => {
-                const id = selectedArtist.uri ? selectedArtist.uri.split(":").pop() : selectedArtist.id;
-                if (id) Spicetify.Platform.History.push("/artist/" + id);
-              },
-              onMouseEnter: (e) => (e.currentTarget.style.textDecoration = "underline"),
-              onMouseLeave: (e) => (e.currentTarget.style.textDecoration = "none"),
-              title: `Go to ${selectedArtist.name}'s Spotify profile`,
-            },
-            selectedArtist.name
-          ),
-          React.createElement(
-            "div",
-            { style: STYLES.artistBannerSub },
-            `${displayedArtistReleases.length} releases available`
-          )
-        ),
-        React.createElement(
-          "div",
-          { style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" } },
-          React.createElement(
-            "button",
-            {
-              style: STYLES.actionBtn,
-              onClick: () => {
-                const id = selectedArtist.uri ? selectedArtist.uri.split(":").pop() : selectedArtist.id;
-                if (id) Spicetify.Platform.History.push("/artist/" + id);
-              },
-              title: `Open ${selectedArtist.name}'s official Spotify profile`,
-            },
-            React.createElement(
-              "svg",
-              { width: "16", height: "16", viewBox: "0 0 24 24", fill: "currentColor" },
-              React.createElement("path", {
-                d: "M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z",
-              })
-            ),
-            "Artist Page"
-          ),
-          React.createElement(
-            "button",
-            {
-              style: STYLES.shuffleBtn,
-              onClick: () => Spicetify.Player.playUri(selectedArtist.uri),
-            },
-            "Play Artist"
-          ),
-          renderSettingsBtn()
-        )
-      ),
-
-      // Filter Section for Artist Discography
-      React.createElement(
-        "div",
-        { style: STYLES.filterSection },
-        React.createElement(FilterPills, {
-          activeFilter: releaseFilter,
-          onFilterChange: handleFilterChange,
-          typeCounts,
-        }),
-        React.createElement(
-          "div",
-          { style: STYLES.controlsRow },
-          React.createElement(
-            "div",
-            { style: { display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap", flex: "1 1 auto" } },
-            React.createElement(
-              "div",
-              { style: STYLES.searchWrapper },
-              React.createElement(
-                "svg",
-                { style: STYLES.searchIcon, width: "14", height: "14", viewBox: "0 0 24 24", fill: "currentColor" },
-                React.createElement("path", {
-                  d: "M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
-                })
-              ),
-              React.createElement("input", {
-                type: "text",
-                placeholder: `Search in ${selectedArtist.name} releases\u2026`,
-                value: artistSearchQuery,
-                onChange: (e) => setArtistSearchQuery(e.target.value),
-                style: STYLES.searchInput,
-              })
-            ),
-            hasArtistFilters && React.createElement(
-              "button",
-              { style: STYLES.clearBtn, onClick: handleClearArtistFilters },
-              "Clear filters"
-            )
-          )
-        )
-      ),
-
-      // Loading state for discography
-      artistReleasesLoading && React.createElement(
-        "div",
-        { style: STYLES.loadingContainer },
-        "Loading artist discography\u2026"
-      ),
-
-      // Discography Grid
-      !artistReleasesLoading && displayedArtistReleases.length > 0 && React.createElement(
-        "div",
-        { style: STYLES.grid, className: "rl-grid main-gridContainer-gridContainer" },
-        visibleArtistReleases.map((album) =>
-          React.createElement(AlbumCard, {
-            key: album.uri,
-            album,
-            isSaved: Boolean(album.isSaved || isAlbumSaved(album)),
-            groupColors,
-          })
-        )
-      ),
-
-      !artistReleasesLoading && renderPaginationFooter(),
-
-      !artistReleasesLoading && displayedArtistReleases.length === 0 && React.createElement(
-        "div",
-        { style: STYLES.loadingContainer },
-        "No releases match your filter."
-      )
-    ),
-
-    // -----------------------------------------------------------------------
-    // VIEW 2: Artists Grid (When no artist is selected)
-    // -----------------------------------------------------------------------
-    !selectedArtist && mode === "artists" && React.createElement(
-      "div",
-      null,
-      // Search & Sort bar
-      React.createElement(
-        "div",
-        { style: STYLES.filterSection },
-        React.createElement(
-          "div",
-          { style: STYLES.controlsRow },
-          React.createElement(
-            "div",
-            { style: { display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap", flex: "1 1 auto" } },
-            React.createElement(
-              "div",
-              { style: STYLES.searchWrapper },
-              React.createElement(
-                "svg",
-                { style: STYLES.searchIcon, width: "14", height: "14", viewBox: "0 0 24 24", fill: "currentColor" },
-                React.createElement("path", {
-                  d: "M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
-                })
-              ),
-              React.createElement("input", {
-                type: "text",
-                placeholder: "Search followed artists\u2026",
-                value: mainSearchQuery,
-                onChange: (e) => setMainSearchQuery(e.target.value),
-                style: STYLES.searchInput,
-              })
-            ),
-
-            React.createElement(
-              "div",
-              { style: STYLES.selectWrapper },
-              React.createElement(
-                "select",
-                {
-                  value: sortBy.startsWith("date-") ? "shuffle" : sortBy,
-                  onChange: (e) => {
-                    setSortBy(e.target.value);
-                    cachedSortBy = e.target.value;
-                  },
-                  style: STYLES.select,
-                },
-                React.createElement("option", { value: "shuffle" }, "Shuffled"),
-                React.createElement("option", { value: "artist-asc" }, "Artist A\u2013Z"),
-                React.createElement("option", { value: "artist-desc" }, "Artist Z\u2013A")
-              ),
-              React.createElement(
-                "svg",
-                { style: STYLES.selectChevron, width: "12", height: "12", viewBox: "0 0 24 24", fill: "currentColor" },
-                React.createElement("path", { d: "M7 10l5 5 5-5z" })
-              )
-            ),
-
-            hasMainFilters && React.createElement(
-              "button",
-              { style: STYLES.clearBtn, onClick: handleClearMainFilters },
-              "Clear filters"
-            )
-          ),
-          renderSettingsBtn()
-        )
-      ),
-
-      // Artists Grid
-      displayedArtists.length > 0 && React.createElement(
-        "div",
-        { style: STYLES.grid, className: "rl-grid main-gridContainer-gridContainer" },
-        visibleArtists.map((artist) =>
-          React.createElement(ArtistCard, {
-            key: artist.uri || artist.id,
-            artist,
-            onClick: handleOpenArtist,
-          })
-        )
-      ),
-
-      renderPaginationFooter(),
-
-      displayedArtists.length === 0 && React.createElement(
-        "div",
-        { style: STYLES.loadingContainer },
-        "No followed artists found matching your search."
-      )
-    ),
-
-    // -----------------------------------------------------------------------
-    // VIEW 3: Albums Grid
-    // -----------------------------------------------------------------------
-    !selectedArtist && mode === "albums" && React.createElement(
-      "div",
-      null,
-      // Search & Sort bar
-      React.createElement(
-        "div",
-        { style: STYLES.filterSection },
-        React.createElement(
-          "div",
-          { style: STYLES.controlsRow },
-          React.createElement(
-            "div",
-            { style: { display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap", flex: "1 1 auto" } },
-            React.createElement(
-              "div",
-              { style: STYLES.searchWrapper },
-              React.createElement(
-                "svg",
-                { style: STYLES.searchIcon, width: "14", height: "14", viewBox: "0 0 24 24", fill: "currentColor" },
-                React.createElement("path", {
-                  d: "M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
-                })
-              ),
-              React.createElement("input", {
-                type: "text",
-                placeholder: "Search albums or artists\u2026",
-                value: mainSearchQuery,
-                onChange: (e) => setMainSearchQuery(e.target.value),
-                style: STYLES.searchInput,
-              })
-            ),
-
-            React.createElement(
-              "div",
-              { style: STYLES.selectWrapper },
-              React.createElement(
-                "select",
-                {
-                  value: sortBy,
-                  onChange: (e) => {
-                    setSortBy(e.target.value);
-                    cachedSortBy = e.target.value;
-                  },
-                  style: STYLES.select,
-                },
-                React.createElement("option", { value: "shuffle" }, "Shuffled"),
-                React.createElement("option", { value: "name-asc" }, "Album A\u2013Z"),
-                React.createElement("option", { value: "name-desc" }, "Album Z\u2013A"),
-                React.createElement("option", { value: "artist-asc" }, "Artist A\u2013Z"),
-                React.createElement("option", { value: "artist-desc" }, "Artist Z\u2013A"),
-                React.createElement("option", { value: "date-desc" }, "Newest first"),
-                React.createElement("option", { value: "date-asc" }, "Oldest first")
-              ),
-              React.createElement(
-                "svg",
-                { style: STYLES.selectChevron, width: "12", height: "12", viewBox: "0 0 24 24", fill: "currentColor" },
-                React.createElement("path", { d: "M7 10l5 5 5-5z" })
-              )
-            ),
-
-            hasMainFilters && React.createElement(
-              "button",
-              { style: STYLES.clearBtn, onClick: handleClearMainFilters },
-              "Clear filters"
-            )
-          ),
-          renderSettingsBtn()
-        )
-      ),
-
-      // Albums Grid
-      displayedSavedAlbums.length > 0 && React.createElement(
-        "div",
-        { style: STYLES.grid, className: "rl-grid main-gridContainer-gridContainer" },
-        visibleSavedAlbums.map((album) =>
-          React.createElement(AlbumCard, {
-            key: album.uri,
-            album,
-            isSaved: true,
-            groupColors,
-          })
-        )
-      ),
-
-      renderPaginationFooter(),
-
-      displayedSavedAlbums.length === 0 && React.createElement(
-        "div",
-        { style: STYLES.loadingContainer },
-        "No saved albums match your search."
-      )
-    ),
-
-    // -----------------------------------------------------------------------
-    // VIEW 4: Discover Grid (followed-artist releases not in the library)
-    // -----------------------------------------------------------------------
-    !selectedArtist && mode === "discover" && React.createElement(
-      "div",
-      null,
-      React.createElement(
-        "div",
-        { style: STYLES.filterSection },
-        // Release type toggles
-        React.createElement(
-          "div",
-          { style: STYLES.filterPillRow },
-          [
-            { key: "album", label: "Albums" },
-            { key: "ep", label: "EPs" },
-            { key: "single", label: "Singles" },
-          ].map((f) => {
-            const active = discoverTypes.includes(f.key);
-            const count = discoverTypeCounts[f.key] || 0;
-            return React.createElement(
-              "button",
-              {
-                key: f.key,
-                className: `rl-filter-pill ${active ? "active" : ""}`,
-                style: STYLES.pill(active),
-                onClick: () => toggleDiscoverType(f.key),
-                title: `Toggle ${f.label} (${count})`,
-              },
-              f.label,
-              React.createElement("span", { style: STYLES.pillCount(active) }, count)
-            );
-          }),
-          React.createElement(
-            "button",
-            {
-              className: `rl-filter-pill ${discoverIncludeSaved ? "active" : ""}`,
-              style: {
-                ...STYLES.pill(discoverIncludeSaved),
-                ...(!discoverIncludeSaved
-                  ? { border: "1px solid rgba(30, 215, 96, 0.4)", background: "rgba(30, 215, 96, 0.08)", color: "#1ed760" }
-                  : {}),
-              },
-              onClick: toggleDiscoverSaved,
-              title: `${discoverIncludeSaved ? "Hide" : "Show"} releases already in your library (${discoverTypeCounts.saved})`,
-            },
-            "In Library",
-            React.createElement("span", { style: STYLES.pillCount(discoverIncludeSaved) }, discoverTypeCounts.saved)
-          )
-        ),
-        React.createElement(
-          "div",
-          { style: STYLES.controlsRow },
-          React.createElement(
-            "div",
-            { style: { display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap", flex: "1 1 auto" } },
-            React.createElement(
-              "div",
-              { style: STYLES.searchWrapper },
-              React.createElement(
-                "svg",
-                { style: STYLES.searchIcon, width: "14", height: "14", viewBox: "0 0 24 24", fill: "currentColor" },
-                React.createElement("path", {
-                  d: "M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
-                })
-              ),
-              React.createElement("input", {
-                type: "text",
-                placeholder: discoverIncludeSaved ? "Search releases or artists\u2026" : "Search unsaved releases or artists\u2026",
-                value: mainSearchQuery,
-                onChange: (e) => setMainSearchQuery(e.target.value),
-                style: STYLES.searchInput,
-              })
-            ),
-
-            React.createElement(
-              "div",
-              { style: STYLES.selectWrapper },
-              React.createElement(
-                "select",
-                {
-                  value: sortBy,
-                  onChange: (e) => {
-                    setSortBy(e.target.value);
-                    cachedSortBy = e.target.value;
-                  },
-                  style: STYLES.select,
-                },
-                React.createElement("option", { value: "shuffle" }, "Shuffled"),
-                React.createElement("option", { value: "name-asc" }, "Album A\u2013Z"),
-                React.createElement("option", { value: "name-desc" }, "Album Z\u2013A"),
-                React.createElement("option", { value: "artist-asc" }, "Artist A\u2013Z"),
-                React.createElement("option", { value: "artist-desc" }, "Artist Z\u2013A"),
-                React.createElement("option", { value: "date-desc" }, "Newest first"),
-                React.createElement("option", { value: "date-asc" }, "Oldest first")
-              ),
-              React.createElement(
-                "svg",
-                { style: STYLES.selectChevron, width: "12", height: "12", viewBox: "0 0 24 24", fill: "currentColor" },
-                React.createElement("path", { d: "M7 10l5 5 5-5z" })
-              )
-            ),
-
-            hasMainFilters && React.createElement(
-              "button",
-              { style: STYLES.clearBtn, onClick: handleClearMainFilters },
-              "Clear filters"
-            )
-          ),
-          renderSettingsBtn()
-        )
-      ),
-
-      // Discover Grid
-      displayedDiscover.length > 0 && React.createElement(
-        "div",
-        { style: STYLES.grid, className: "rl-grid main-gridContainer-gridContainer" },
-        visibleDiscover.map((album) =>
-          React.createElement(AlbumCard, {
-            key: album.uri,
-            album,
-            isSaved: album.isSaved,
-            groupColors,
-          })
-        )
-      ),
-
-      renderPaginationFooter(),
-
-      displayedDiscover.length === 0 && React.createElement(
-        "div",
-        { style: STYLES.loadingContainer },
-        discoverLoading
-          ? "Loading releases\u2026"
-          : discoverReleases.length === 0
-          ? "No release catalog found. Open Release List, let it sync, then press Refresh here."
-          : discoverIncludeSaved
-          ? "No releases match your filters."
-          : "No unsaved releases match your filters."
-      )
-    ),
-
-    // Settings Modal Portal (rendered at top level so it works from any view)
+  const settingsButton = h(IconButton, { icon: "settings", label: "Settings", onClick: () => setShowSettings(true) });
+  const settingsWindow =
     showSettings &&
-      React.createElement(SettingsModal, {
-        onClose: () => setShowSettings(false),
-        groupColors,
-        onGroupColorsChange: (newColors) => setGroupColors(newColors),
-      })
+    h(RandomLibrarySettings, { onClose: () => setShowSettings(false), groupColors, onGroupColorsChange: setGroupColors, onClearCache: handleClearCache });
+
+  const randomArtistButton = h("button", { type: "button", className: "rl-btn", onClick: handlePickRandomArtist }, h(Icon, { name: "person" }), "Random Artist");
+  const historyNav =
+    historyStack.length > 1 &&
+    h(
+      "div",
+      { className: "rl-seg" },
+      h(
+        "button",
+        { type: "button", className: "icon", disabled: !canGoBack, onClick: handleHistoryBack, "aria-label": "Previous artist", title: canGoBack ? `Previous: ${historyStack[historyIndex - 1]?.name}` : "No previous artist" },
+        h(Icon, { name: "previous" })
+      ),
+      h("span", { className: "label" }, `${historyIndex + 1} of ${historyStack.length}`),
+      h(
+        "button",
+        { type: "button", className: "icon", disabled: !canGoForward, onClick: handleHistoryForward, "aria-label": "Next artist", title: canGoForward ? `Next: ${historyStack[historyIndex + 1]?.name}` : "No next artist" },
+        h(Icon, { name: "next" })
+      )
+    );
+
+  if (error) return h("div", { className: "rl-page" }, h(EmptyState, { text: `Error: ${error}` }));
+
+  const renderAlbums = (albums, props) =>
+    h(
+      "div",
+      { className: "rl-grid" },
+      albums.map((album) => h(AlbumCard, { key: album.uri, album, groupColors, canRemove: savedUriSet.has(album.uri), ...props(album) }))
+    );
+
+  // An artist's discography
+  if (selectedArtist) {
+    const openArtistPage = () => openUri(selectedArtist.uri || `spotify:artist:${selectedArtist.id}`);
+    const filters = [
+      ["all", "All"],
+      ["album", "Albums"],
+      ["ep", "EPs"],
+      ["single", "Singles"],
+      ["saved", "In Library"],
+      ["has_editions", "Editions"],
+    ];
+    const total = deduplicatedArtistReleases.length;
+    return h(
+      "div",
+      { className: "rl-page" },
+      h(
+        "div",
+        { className: "rl-row between rl-header" },
+        h(
+          "div",
+          { className: "rl-row", style: { gap: 12, flexWrap: "nowrap" } },
+          h(IconButton, { icon: "back", label: "Back to artists", size: 20, onClick: handleCloseArtist }),
+          selectedArtist.imageUrl && h("img", { src: selectedArtist.imageUrl, alt: "", style: { width: 56, height: 56, flex: "none", borderRadius: "50%", objectFit: "cover" } }),
+          h(
+            "div",
+            { style: { minWidth: 0 } },
+            h(
+              "h1",
+              { className: "rl-title", style: { fontSize: 22 } },
+              h(
+                "span",
+                { style: { display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }, title: `Open ${selectedArtist.name}'s Spotify page`, ...linkProps(openArtistPage) },
+                selectedArtist.name,
+                h(Icon, { name: "external", size: 14 })
+              )
+            ),
+            h("div", { className: "rl-sub", role: "status" }, artistReleasesLoading ? "Loading…" : `${total} ${total === 1 ? "release" : "releases"}`)
+          )
+        ),
+        h(
+          "div",
+          { className: "rl-row", style: { gap: 8 } },
+          h("button", { type: "button", className: "rl-btn primary", onClick: () => Spicetify.Player.playUri(selectedArtist.uri) }, h(Icon, { name: "play", size: 14 }), "Play"),
+          randomArtistButton,
+          historyNav,
+          settingsButton
+        )
+      ),
+      h(
+        "div",
+        { className: "rl-row rl-filters", style: { gap: 8 } },
+        filters.map(([key, text]) =>
+          h(Chip, { key, on: releaseFilter === key, onClick: () => handleFilterChange(key) }, text, h("span", { className: "rl-count" }, typeCounts[key] ?? 0))
+        ),
+        h(SearchBox, { value: artistSearchQuery, onChange: setArtistSearchQuery, placeholder: `Search ${selectedArtist.name}…` })
+      ),
+      artistReleasesLoading
+        ? h(SkeletonGrid)
+        : displayedArtistReleases.length > 0
+        ? renderAlbums(visibleArtistReleases, (album) => ({ isSaved: Boolean(album.isSaved || isAlbumSaved(album)) }))
+        : h(EmptyState, hasArtistFilters ? { text: "No releases match your filters.", action: "Clear filters", onAction: handleClearArtistFilters } : { text: "No releases found." }),
+      !artistReleasesLoading && renderEnd(),
+      settingsWindow
+    );
+  }
+
+  const modes = [
+    ["albums", "Albums"],
+    ["artists", "Artists"],
+    ["discover", "Discover"],
+  ];
+  const sorts =
+    mode === "artists"
+      ? [["shuffle", "Shuffled"], ["artist-asc", "Artist A–Z"], ["artist-desc", "Artist Z–A"]]
+      : [["shuffle", "Shuffled"], ["name-asc", "Album A–Z"], ["name-desc", "Album Z–A"], ["artist-asc", "Artist A–Z"], ["artist-desc", "Artist Z–A"], ["date-desc", "Newest first"], ["date-asc", "Oldest first"]];
+  // Artists can't be sorted by album or date, so those show as what they fall back to
+  const sortValue = mode !== "artists" ? sortBy : sortBy.startsWith("date-") ? "shuffle" : sortBy.replace("name-", "artist-");
+  const noun = mode === "albums" ? "album" : mode === "artists" ? "artist" : discoverIncludeSaved ? "release" : "unsaved release";
+  const countText =
+    `${currentTotalCount.toLocaleString()} ${noun}${currentTotalCount === 1 ? "" : "s"}` +
+    (mode === "albums" && albumMetaProgress.known < albumMetaProgress.total ? ` · loading release dates ${albumMetaProgress.known} of ${albumMetaProgress.total}` : "");
+  const busy = loading || (mode === "discover" && discoverLoading);
+
+  const renderEmpty = () => {
+    if (mode === "discover" && discoverReleases.length === 0) {
+      return h(EmptyState, { text: "Discover needs Release List's catalog. Let it sync, then press Refresh here.", action: "Open Release List", onAction: () => Spicetify.Platform.History.push("/release-list") });
+    }
+    if (mainSearchQuery.trim()) return h(EmptyState, { text: `No ${noun}s match your search.`, action: "Clear search", onAction: () => setMainSearchQuery("") });
+    if (mode === "discover") return h(EmptyState, { text: `No ${noun}s of these types.`, action: "Show all types", onAction: showAllDiscoverTypes });
+    return h(EmptyState, { text: mode === "albums" ? "No saved albums yet." : "You don't follow any artists yet.", action: "Refresh", onAction: handleRefresh });
+  };
+
+  return h(
+    "div",
+    { className: "rl-page" },
+    h(
+      "div",
+      { className: "rl-row between rl-header" },
+      h(
+        "div",
+        { className: "rl-row", style: { gap: 24 } },
+        h("h1", { className: "rl-title" }, "Random Library"),
+        h(Segments, { options: modes, isOn: (key) => mode === key, onToggle: handleModeChange })
+      ),
+      h(
+        "div",
+        { className: "rl-row", style: { gap: 8 } },
+        h("button", { type: "button", className: "rl-btn primary", onClick: handleReshuffle }, h(Icon, { name: "shuffle" }), "Shuffle"),
+        mode === "artists"
+          ? randomArtistButton
+          : h("button", { type: "button", className: "rl-btn", disabled: currentTotalCount === 0, onClick: mode === "discover" ? handlePickRandomDiscover : handlePickRandomAlbum }, h(Icon, { name: "disc" }), "Random Album"),
+        mode === "artists" && historyNav,
+        h("div", { className: "rl-row", style: { gap: 0 } }, h(IconButton, { icon: "refresh", label: refreshing ? "Syncing" : "Refresh: sync your library and followed artists", busy: refreshing, disabled: refreshing, onClick: handleRefresh }), settingsButton)
+      )
+    ),
+    h(
+      "div",
+      { className: "rl-row rl-filters" },
+      h(SearchBox, { value: mainSearchQuery, onChange: setMainSearchQuery, placeholder: mode === "artists" ? "Search artists…" : "Search albums or artists…" }),
+      h(Select, { value: sortValue, label: "Sort", onChange: handleSort, options: sorts }),
+      mode === "discover" &&
+        h(Segments, {
+          options: RELEASE_TYPES.map((type) => [type, `${TYPE_NAMES[type]}s`, discoverTypeCounts[type] || 0]),
+          isOn: (type) => discoverTypes.includes(type),
+          onToggle: toggleDiscoverType,
+        }),
+      mode === "discover" &&
+        h(
+          Chip,
+          { on: discoverIncludeSaved, onClick: toggleDiscoverSaved, title: `${discoverIncludeSaved ? "Hide" : "Show"} releases already in Your Library` },
+          h(Icon, { name: "check", size: 12 }),
+          "In Library",
+          h("span", { className: "rl-count" }, discoverTypeCounts.saved)
+        ),
+      h("span", { className: "rl-sub", role: "status" }, busy ? "" : countText)
+    ),
+    busy
+      ? h(SkeletonGrid)
+      : currentTotalCount === 0
+      ? renderEmpty()
+      : mode === "artists"
+      ? h("div", { className: "rl-grid" }, visibleArtists.map((artist) => h(ArtistCard, { key: artist.uri || artist.id, artist, onClick: handleOpenArtist })))
+      : mode === "albums"
+      ? renderAlbums(visibleSavedAlbums, () => ({ isSaved: true, showSaved: false }))
+      : renderAlbums(visibleDiscover, (album) => ({ isSaved: album.isSaved })),
+    !busy && renderEnd(),
+    settingsWindow
   );
 }
 
