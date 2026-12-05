@@ -508,20 +508,34 @@ function scrollParent(el) {
 // short to push the end away would otherwise never trigger the next one.
 function useLoadMore(visibleCount, total, loadMore) {
   const sentinelRef = useRef(null);
+  const rootRef = useRef(null);
+  const observerRef = useRef(null);
   const loadMoreRef = useRef(loadMore);
   loadMoreRef.current = loadMore;
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || visibleCount >= total) return;
+    if (!el) return;
+    if (!rootRef.current?.isConnected) rootRef.current = scrollParent(el);
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting) loadMoreRef.current();
       },
-      { root: scrollParent(el), rootMargin: "2000px" }
+      { root: rootRef.current, rootMargin: "2000px" }
     );
+    observerRef.current = observer;
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, [total === 0]);
+  useEffect(() => {
+    const el = sentinelRef.current;
+    const observer = observerRef.current;
+    if (!el || !observer || visibleCount >= total) return;
+    observer.unobserve(el);
     observer.observe(el);
-    return () => observer.disconnect();
-  });
+    return () => observer.unobserve(el);
+  }, [visibleCount, total]);
   return sentinelRef;
 }
 // ---------------------------------------------------------------------------
@@ -1219,6 +1233,8 @@ function shuffleByArtist(releases) {
   return keyed.map((k) => k.release);
 }
 
+const COLLATOR = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
 // Sorts in place; "shuffle" keeps the incoming order
 function sortAlbumList(list, sortBy) {
   if (sortBy === "date-desc" || sortBy === "date-asc") {
@@ -1227,12 +1243,12 @@ function sortAlbumList(list, sortBy) {
     list.sort((a, b) => {
       if (!a.releaseDate) return b.releaseDate ? 1 : 0;
       if (!b.releaseDate) return -1;
-      return dir * a.releaseDate.localeCompare(b.releaseDate);
+      return a.releaseDate === b.releaseDate ? 0 : a.releaseDate < b.releaseDate ? -dir : dir;
     });
-  } else if (sortBy === "name-asc") list.sort((a, b) => a.name.localeCompare(b.name));
-  else if (sortBy === "name-desc") list.sort((a, b) => b.name.localeCompare(a.name));
-  else if (sortBy === "artist-asc") list.sort((a, b) => a.artist.localeCompare(b.artist));
-  else if (sortBy === "artist-desc") list.sort((a, b) => b.artist.localeCompare(a.artist));
+  } else if (sortBy === "name-asc") list.sort((a, b) => COLLATOR.compare(a.name, b.name));
+  else if (sortBy === "name-desc") list.sort((a, b) => COLLATOR.compare(b.name, a.name));
+  else if (sortBy === "artist-asc") list.sort((a, b) => COLLATOR.compare(a.artist, b.artist));
+  else if (sortBy === "artist-desc") list.sort((a, b) => COLLATOR.compare(b.artist, a.artist));
   return list;
 }
 
@@ -2379,6 +2395,7 @@ function RandomLibraryApp() {
 
   // Filter & Sort: Albums Mode
   const displayedSavedAlbums = useMemo(() => {
+    if (selectedArtist || mode !== "albums") return [];
     const meta = loadAlbumMeta();
     const withMeta = (a) => {
       const m = meta.get(a.uri);
@@ -2386,30 +2403,31 @@ function RandomLibraryApp() {
       const trackCount = m.trackCount || a.trackCount;
       return { ...a, releaseDate: m.releaseDate || a.releaseDate, trackCount, type: splitEpType(a.type, trackCount) };
     };
-    let list = sortAlbumList((sortBy === "shuffle" ? savedShuffled : savedAlbums).map(withMeta), sortBy);
+    let list = (sortBy === "shuffle" ? savedShuffled : savedAlbums).map(withMeta);
 
     if (debouncedMainQuery.trim()) {
       const matcher = createSearchMatcher(debouncedMainQuery);
       list = list.filter((a) => matcher(a.name) || matcher(a.artist));
     }
 
-    return list;
-  }, [savedShuffled, savedAlbums, sortBy, debouncedMainQuery, albumMetaVersion]);
+    return sortAlbumList(list, sortBy);
+  }, [selectedArtist, mode, savedShuffled, savedAlbums, sortBy, debouncedMainQuery, albumMetaVersion]);
 
   // Filter & Sort: Artists Mode
   const displayedArtists = useMemo(() => {
+    if (selectedArtist || mode !== "artists") return [];
     let list = sortBy === "shuffle" || sortBy.startsWith("date-") ? [...followedArtistsShuffled] : [...followedArtists];
-
-    if (sortBy === "artist-asc" || sortBy === "name-asc") list.sort((a, b) => a.name.localeCompare(b.name));
-    else if (sortBy === "artist-desc" || sortBy === "name-desc") list.sort((a, b) => b.name.localeCompare(a.name));
 
     if (debouncedMainQuery.trim()) {
       const matcher = createSearchMatcher(debouncedMainQuery);
       list = list.filter((a) => matcher(a.name));
     }
 
+    if (sortBy === "artist-asc" || sortBy === "name-asc") list.sort((a, b) => COLLATOR.compare(a.name, b.name));
+    else if (sortBy === "artist-desc" || sortBy === "name-desc") list.sort((a, b) => COLLATOR.compare(b.name, a.name));
+
     return list;
-  }, [followedArtistsShuffled, followedArtists, sortBy, debouncedMainQuery]);
+  }, [selectedArtist, mode, followedArtistsShuffled, followedArtists, sortBy, debouncedMainQuery]);
 
   // Fast lookup set of saved album URIs and normalized titles for fuzzy cross-edition saved matching
   const savedUriSet = useMemo(() => {
@@ -2427,8 +2445,11 @@ function RandomLibraryApp() {
   }, [savedAlbums]);
 
   // Discover: catalog releases flagged by whether any edition is saved in the library
+  const isDiscoverActive = !selectedArtist && mode === "discover";
+  const isShuffleSort = sortBy === "shuffle";
   const flaggedDiscover = useMemo(() => {
-    const source = sortBy === "shuffle" ? discoverShuffled : discoverReleases;
+    if (!isDiscoverActive) return [];
+    const source = isShuffleSort ? discoverShuffled : discoverReleases;
     return source.map((r) => ({
       ...r,
       editions: r.editions?.map((e) => ({ ...e, isSaved: savedUriSet.has(e.uri) })),
@@ -2436,7 +2457,7 @@ function RandomLibraryApp() {
         savedNameSet.has(r.savedKey) ||
         (r.editions ? r.editions.some((e) => savedUriSet.has(e.uri)) : savedUriSet.has(r.uri)),
     }));
-  }, [discoverShuffled, discoverReleases, sortBy, savedUriSet, savedNameSet]);
+  }, [isDiscoverActive, discoverShuffled, discoverReleases, isShuffleSort, savedUriSet, savedNameSet]);
 
   const discoverPool = useMemo(
     () => (discoverIncludeSaved ? flaggedDiscover : flaggedDiscover.filter((r) => !r.isSaved)),
@@ -2451,15 +2472,16 @@ function RandomLibraryApp() {
   }, [discoverPool, flaggedDiscover, discoverTypes]);
 
   const displayedDiscover = useMemo(() => {
-    let list = sortAlbumList(discoverPool.filter((r) => discoverTypes.includes(r.type)), sortBy);
+    if (!isDiscoverActive) return [];
+    let list = discoverPool.filter((r) => discoverTypes.includes(r.type));
 
     if (debouncedMainQuery.trim()) {
       const matcher = createSearchMatcher(debouncedMainQuery);
       list = list.filter((a) => matcher(a.name) || matcher(a.artist));
     }
 
-    return list;
-  }, [discoverPool, discoverTypes, sortBy, debouncedMainQuery]);
+    return sortAlbumList(list, sortBy);
+  }, [isDiscoverActive, discoverPool, discoverTypes, sortBy, debouncedMainQuery]);
 
   // Exact unmodified saved album names scoped to artist
   const savedExactNameSet = useMemo(() => {
