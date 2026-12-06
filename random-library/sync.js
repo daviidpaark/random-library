@@ -174,6 +174,7 @@
 
     const meta = loadAlbumMeta();
     const body = JSON.stringify({
+      provider: "spotify",
       albums: albums.map((a) => ({
         uri: a.uri,
         name: a.name,
