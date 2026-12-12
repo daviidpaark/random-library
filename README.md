@@ -6,10 +6,11 @@ Companion to [Release List](https://github.com/daviidpaark/release-list); both a
 
 ## Features
 
-- **Albums, Artists, and Discover Modes**
+- **Albums, Artists, Discover, and Outdated Modes**
   - **`Albums`**: Your saved albums, loaded from the local library.
   - **`Artists`**: A shuffled grid of the artists you follow.
   - **`Discover`**: A shuffled grid of releases from followed artists that are not in your library. Toggle **Albums**, **EPs**, and **Singles**. The shuffle gives every artist equal weight, editions of one title are grouped behind their **editions** chip, and titles you already saved in any edition are left out unless you turn on **In Library** to see the full catalog (saved releases show a ✓). Requires [Release List](https://github.com/daviidpaark/release-list), and covers the releases inside its sync window.
+  - **`Outdated`**: Saved albums Spotify pulled. Usually Spotify re-released them under a new id and relinked the old tracks, so they still play under a stale id; some no longer play at all. Each card shows the current release's cover in the corner (click it to open the release), and **Replace** saves the current release and removes the old one, while **Remove** only removes the old one. The current release is found from Spotify's own track relinks, never by name. A release that is much longer than the old album is only accepted when the covers match, and cards whose cover changed say **new cover**. Filter by **Albums**, **EPs**, **Singles**, **Outdated**, **Unplayable**, and **Track count changed**. The tab appears only when something is flagged.
 - **Random Picks**
   - **`Random Album`** opens a random album from the ones shown, so a search narrows it. In **Discover** it picks a random artist first, then one of their releases from the current selection.
   - **`Random Artist`** opens the full discography of a random followed artist, or of one matching your search.
@@ -40,6 +41,7 @@ Companion to [Release List](https://github.com/daviidpaark/release-list); both a
 
 - Saved album release dates and track counts load once in the background and are cached locally.
 - If [Release List](https://github.com/daviidpaark/release-list) is installed, Random Library reuses its cached release data (read-only) before requesting anything from Spotify. The **Discover** mode is built entirely from that cache and sends no requests of its own.
+- The **Outdated** check looks up only saved albums missing from Release List's catalog or by artists you don't follow, one at a time, about once a second, and re-checks each about weekly. It runs while the app is open, stops when you leave, and pauses for half an hour after a rate limit. Covers are compared from Spotify's image thumbnails, with no API requests.
 
 ## Requirements
 

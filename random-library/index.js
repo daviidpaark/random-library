@@ -801,6 +801,7 @@ async function fetchAllSavedAlbums(onProgress) {
         artist: item.artists?.map((a) => a.name).join(", ") ?? "Unknown Artist",
         artistNames: item.artists?.map((a) => a.name).filter(Boolean) ?? [],
         artistUri: artistUri,
+        artistUris: item.artists?.map((a) => a.uri || (a.id ? `spotify:artist:${a.id}` : "")).filter(Boolean) ?? [],
         imageUrl: item.images?.[0]?.url ?? item.imgUrl ?? "",
         type: classifyRelease(item),
         year: releaseYear,
@@ -1145,6 +1146,280 @@ async function enrichSavedAlbums(albums) {
     albumMetaListener?.();
   } finally {
     albumMetaRunning = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4b2. Library Health (saved albums Spotify pulled or replaced with a re-release)
+// Spotify relinks a pulled album's tracks to the re-release, so the old album keeps
+// playing under a stale id. Only albums missing from Release List's catalog or by
+// artists you don't follow are checked, each at most once a week.
+// ---------------------------------------------------------------------------
+const STORAGE_HEALTH = "random-library:health";
+const HEALTH_RECHECK_MS = 7 * 24 * 60 * 60 * 1000;
+const HEALTH_ERROR_RECHECK_MS = 24 * 60 * 60 * 1000;
+const HEALTH_JITTER_MS = 3 * 24 * 60 * 60 * 1000;
+const HEALTH_PACE_MS = 250;
+const HEALTH_SLOW_PACE_MS = 1000;
+const HEALTH_SUCCESSOR_TRIES = 3;
+const HEALTH_MAX_FAILURES = 3;
+const HEALTH_COOLDOWN_MS = 30 * 60 * 1000;
+const HEALTH_RATE_LIMITED = Symbol("rate-limited");
+let healthCache = null; // Map uri -> { status, checkedAt, trackCount, successor }
+let healthRunning = false;
+let healthAbort = false;
+let healthPausedUntil = 0;
+let healthCooldownMs = HEALTH_COOLDOWN_MS;
+let healthListener = null;
+let healthProgress = { checked: 0, total: 0 };
+
+function loadHealth() {
+  if (healthCache) return healthCache;
+  healthCache = new Map();
+  try {
+    for (const [uri, entry] of Object.entries(JSON.parse(Spicetify.LocalStorage.get(STORAGE_HEALTH) || "{}"))) healthCache.set(uri, entry);
+  } catch {}
+  return healthCache;
+}
+
+function saveHealth() {
+  try {
+    Spicetify.LocalStorage.set(STORAGE_HEALTH, JSON.stringify(Object.fromEntries(loadHealth())));
+  } catch {}
+}
+
+// "outdated" when at least half the fetched tracks are relinked to other tracks; "error" when Spotify returned no album
+function classifyAlbumHealth(album) {
+  if (!album) return { status: "error", linkedTrackUris: [] };
+  if (album.__typename !== "Album") return { status: "unplayable", linkedTrackUris: [] };
+  if (album.isPreRelease) return { status: "skip", linkedTrackUris: [] };
+  const tracks = (album.tracksV2?.items || []).map((item) => item?.track).filter(Boolean);
+  const linkedTrackUris = [];
+  for (const track of tracks) {
+    const linked = track.relinkingInformation?.linkedTrack?.uri;
+    if (linked && linked !== track.uri) linkedTrackUris.push(linked);
+  }
+  if (linkedTrackUris.length > 0 && linkedTrackUris.length * 2 >= tracks.length) return { status: "outdated", linkedTrackUris };
+  const playable = album.playability?.playable !== false && (tracks.length === 0 || tracks.some((t) => t.playability?.playable !== false));
+  return { status: playable ? "ok" : "unplayable", linkedTrackUris: [] };
+}
+
+// Share of the relinked tracks that sit on this album
+function successorCoverage(albumOfTrack, linkedTrackUris) {
+  if (!albumOfTrack || !linkedTrackUris.length) return 0;
+  const uris = new Set((albumOfTrack.tracks?.items || []).map((item) => item?.track?.uri));
+  return linkedTrackUris.filter((uri) => uris.has(uri)).length / linkedTrackUris.length;
+}
+
+// The re-release must hold every relinked track and never be shorter, so an edition is never cut.
+// "longer" (over 2 tracks or 25% more) is only taken when the covers match, so a single relinked into
+// an album or box set isn't taken for its re-release.
+function successorVerdict(albumOfTrack, linkedTrackUris, trackCount, selfUri) {
+  if (!albumOfTrack?.uri || albumOfTrack.uri === selfUri || !(trackCount > 0)) return "reject";
+  const total = albumOfTrack.tracks?.totalCount || 0;
+  if (total < trackCount || successorCoverage(albumOfTrack, linkedTrackUris) !== 1) return "reject";
+  return total > trackCount + Math.max(2, Math.ceil(trackCount * 0.25)) ? "longer" : "accept";
+}
+
+// Covers are compared by a 64-bit difference hash of an 8x9 grayscale thumbnail; Spotify's image CDN allows reading pixels
+const COVER_MATCH_MAX_BITS = 12;
+
+function coverThumbnailUrl(url) {
+  return String(url || "").replace(/^(https:\/\/i\.scdn\.co\/image\/ab67616d0000)(1e02|b273)/, "$14851");
+}
+
+function coverHash(gray) {
+  if (!gray || gray.length < 72) return null;
+  let hex = "";
+  for (let nibble = 0; nibble < 16; nibble++) {
+    let value = 0;
+    for (let bit = 0; bit < 4; bit++) {
+      const i = nibble * 4 + bit;
+      const y = Math.floor(i / 8);
+      const x = i % 8;
+      value = (value << 1) | (gray[y * 9 + x] > gray[y * 9 + x + 1] ? 1 : 0);
+    }
+    hex += value.toString(16);
+  }
+  return hex;
+}
+
+function coverDistance(a, b) {
+  if (!a || !b) return null;
+  let bits = 0;
+  for (let i = 0; i < a.length; i++) {
+    let v = parseInt(a[i], 16) ^ parseInt(b[i], 16);
+    for (; v; v >>= 1) bits += v & 1;
+  }
+  return bits;
+}
+
+function loadCoverHash(url) {
+  const src = coverThumbnailUrl(url);
+  if (!src) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 9;
+        canvas.height = 8;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, 9, 8);
+        const data = ctx.getImageData(0, 0, 9, 8).data;
+        const gray = [];
+        for (let i = 0; i < data.length; i += 4) gray.push(data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
+        resolve(coverHash(gray));
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+// true / false, or null when either cover couldn't be read
+async function coversMatch(urlA, urlB) {
+  const [a, b] = await Promise.all([loadCoverHash(urlA), loadCoverHash(urlB)]);
+  const distance = coverDistance(a, b);
+  return distance === null ? null : distance <= COVER_MATCH_MAX_BITS;
+}
+
+function coverUrl(coverArt) {
+  return coverArt?.sources?.find((s) => s.width === 300)?.url || coverArt?.sources?.[0]?.url || "";
+}
+
+// About a week, spread over three days per album so rechecks don't all fall due at once; failed checks retry daily
+function healthRecheckMs(uri, status) {
+  let hash = 0;
+  for (let i = 0; i < uri.length; i++) hash = (hash * 31 + uri.charCodeAt(i)) >>> 0;
+  return (status === "error" ? HEALTH_ERROR_RECHECK_MS : HEALTH_RECHECK_MS) + (hash % 1000) / 1000 * (status === "error" ? HEALTH_ERROR_RECHECK_MS : HEALTH_JITTER_MS);
+}
+
+// With Release List's catalog: albums missing from it, or by artists you don't follow (when the followed list is known).
+// Without it: albums never checked.
+function selectHealthCandidates(savedAlbums, catalogUris, followedUris, cache, now) {
+  return savedAlbums
+    .filter((album) => {
+      const entry = cache.get(album.uri);
+      if (catalogUris.size === 0) return !entry;
+      if (entry && now - entry.checkedAt < healthRecheckMs(album.uri, entry.status)) return false;
+      if (!catalogUris.has(album.uri)) return true;
+      return followedUris.size > 0 && !(album.artistUris || []).some((uri) => followedUris.has(uri));
+    })
+    .map((album) => album.uri);
+}
+
+async function healthRequest(definition, variables) {
+  try {
+    const { data, errors } = await Spicetify.GraphQL.Request(definition, variables);
+    const text = (errors || []).map((e) => `${e?.message} ${e?.extensions?.code}`).join(" ");
+    if (/429|rate limit|too many requests/i.test(text)) return HEALTH_RATE_LIMITED;
+    if (errors?.length && !data?.albumUnion && !data?.trackUnion) return null;
+    return data || null;
+  } catch (e) {
+    const text = [e?.name, e?.status ?? e?.code ?? e?.response?.status, e?.message].filter(Boolean).join(" ");
+    return /429|rate limit|too many requests/i.test(text) ? HEALTH_RATE_LIMITED : null;
+  }
+}
+
+// Returns an entry, null when the check failed, or HEALTH_RATE_LIMITED
+async function checkAlbumHealth(uri) {
+  const { getAlbum, getTrack } = Spicetify.GraphQL.Definitions;
+  const data = await healthRequest(getAlbum, { uri, locale: Spicetify.Locale?.getLocale?.() || "en", offset: 0, limit: 50 });
+  if (data === HEALTH_RATE_LIMITED || !data) return data;
+  const album = data.albumUnion;
+  const { status, linkedTrackUris } = classifyAlbumHealth(album);
+  const entry = { status, trackCount: album?.tracksV2?.totalCount || 0 };
+  if (status !== "outdated") return entry;
+  const oldCover = coverUrl(album.coverArt);
+
+  const tried = new Set();
+  let tries = 0;
+  for (const trackUri of linkedTrackUris) {
+    if (tried.has(trackUri) || !getTrack || tries++ >= HEALTH_SUCCESSOR_TRIES) continue;
+    await new Promise((r) => setTimeout(r, HEALTH_PACE_MS));
+    if (healthAbort) return null;
+    const trackData = await healthRequest(getTrack, { uri: trackUri });
+    if (trackData === HEALTH_RATE_LIMITED) return trackData;
+    const next = trackData?.trackUnion?.albumOfTrack;
+    for (const item of next?.tracks?.items || []) tried.add(item?.track?.uri);
+    const verdict = successorVerdict(next, linkedTrackUris, entry.trackCount, uri);
+    if (verdict === "reject") continue;
+    const imageUrl = coverUrl(next.coverArt);
+    const sameCover = await coversMatch(oldCover, imageUrl);
+    if (verdict === "longer" && sameCover !== true) continue;
+    entry.successor = {
+      uri: next.uri,
+      name: next.name || "",
+      imageUrl,
+      releaseDate: formatAlbumDate(next.date),
+      trackCount: next.tracks?.totalCount || 0,
+      sameCover,
+    };
+    return entry;
+  }
+  // Relinked without a clear re-release: it still plays, and there's nothing to replace it with
+  return { ...entry, status: "ok" };
+}
+
+// Stops when the app closes (healthAbort), and pauses for half an hour, doubling, after a rate limit or repeated failures
+async function runHealthCheck(albums, followedArtists) {
+  if (healthRunning || !albums.length || !Spicetify.GraphQL?.Definitions?.getAlbum || Date.now() < healthPausedUntil) return;
+  healthRunning = true;
+  healthAbort = false;
+  try {
+    while (albumMetaRunning && !healthAbort) await new Promise((r) => setTimeout(r, 2000));
+    const cache = loadHealth();
+    const savedUris = new Set(albums.map((a) => a.uri));
+    for (const uri of [...cache.keys()]) if (!savedUris.has(uri)) cache.delete(uri);
+
+    const catalogUris = new Set((await readReleaseListCatalog()).map((item) => item?.uri).filter(Boolean));
+    const followedUris = new Set((followedArtists || []).map((a) => a.uri));
+    const candidates = selectHealthCandidates(albums, catalogUris, followedUris, cache, Date.now());
+    const pace = catalogUris.size ? HEALTH_PACE_MS : HEALTH_SLOW_PACE_MS;
+    healthProgress = { checked: 0, total: candidates.length };
+    healthListener?.();
+
+    let lastFlush = Date.now();
+    let failures = 0;
+    for (const uri of candidates) {
+      if (healthAbort) break;
+      const entry = await checkAlbumHealth(uri);
+      if (healthAbort) break;
+      failures = entry && entry !== HEALTH_RATE_LIMITED && entry.status !== "error" ? 0 : failures + 1;
+      if (entry === HEALTH_RATE_LIMITED || failures >= HEALTH_MAX_FAILURES) {
+        healthPausedUntil = Date.now() + healthCooldownMs;
+        healthCooldownMs *= 2;
+        console.warn(`[Random Library] Library health check paused for ${Math.round((healthPausedUntil - Date.now()) / 60000)} minutes: ${entry === HEALTH_RATE_LIMITED ? "Spotify is rate limiting" : "requests keep failing"}.`);
+        break;
+      }
+      if (failures === 0) healthCooldownMs = HEALTH_COOLDOWN_MS;
+      cache.set(uri, { ...(entry || { status: "error" }), checkedAt: Date.now() });
+      healthProgress.checked++;
+      if (Date.now() - lastFlush >= 1000) {
+        lastFlush = Date.now();
+        saveHealth();
+        healthListener?.();
+      }
+      await new Promise((r) => setTimeout(r, pace));
+    }
+    // Entries found before covers were compared; image downloads only
+    const imageByUri = new Map(albums.map((a) => [a.uri, a.imageUrl]));
+    for (const [uri, entry] of cache) {
+      if (healthAbort) break;
+      if (!entry.successor || entry.successor.sameCover !== undefined || !imageByUri.get(uri)) continue;
+      entry.successor.sameCover = await coversMatch(imageByUri.get(uri), entry.successor.imageUrl);
+    }
+  } catch (err) {
+    console.warn("[Random Library] Library health check failed:", err);
+  } finally {
+    healthRunning = false;
+    healthProgress = { checked: 0, total: 0 };
+    saveHealth();
+    healthListener?.();
   }
 }
 
@@ -1739,6 +2014,142 @@ const AlbumCard = React.memo(function AlbumCard({ album, isSaved = false, canRem
   );
 });
 
+const HEALTH_STYLE = `
+  .rl-card.rl-outdated .rl-card-artwork { filter: grayscale(1); opacity: 0.55; }
+  .rl-successor-art { position: absolute; right: 8px; top: 8px; z-index: 3; width: 38%; aspect-ratio: 1; border-radius: 4px; object-fit: cover; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.7); cursor: pointer; transition: transform 0.15s; }
+  .rl-successor-art:hover { transform: scale(1.05); }
+  .rl-fix-actions { position: absolute; left: 8px; bottom: 8px; right: 8px; align-items: flex-end; z-index: 5; display: flex; flex-wrap: wrap; gap: 6px; opacity: 0; transition: opacity 0.2s; }
+  .rl-card:hover .rl-fix-actions, .rl-card:focus-within .rl-fix-actions { opacity: 1; }
+  .rl-fix-actions .rl-btn { box-shadow: 0 8px 18px rgba(0, 0, 0, 0.5); }
+  .rl-fix-actions .rl-btn:not(.primary) { background: rgba(0, 0, 0, 0.75); color: #ffffff; }
+  .rl-fix-actions .rl-btn.confirm { background: #f87171; color: #121212; border-color: transparent; }
+`;
+
+if (typeof document !== "undefined") {
+  const healthStyleEl = document.getElementById("rl-health-styles") || document.createElement("style");
+  healthStyleEl.id = "rl-health-styles";
+  healthStyleEl.textContent = HEALTH_STYLE;
+  document.head.appendChild(healthStyleEl);
+}
+
+const HEALTH_COLORS = { outdated: "#f59e0b", unplayable: "#f87171" };
+const HEALTH_KINDS = ["outdated", "unplayable"];
+const STORAGE_OUTDATED_TYPES = "random-library:outdated-types";
+const STORAGE_OUTDATED_KINDS = "random-library:outdated-kinds";
+const STORAGE_OUTDATED_COUNT_CHANGED = "random-library:outdated-count-changed";
+
+function trackCountChanged(entry) {
+  return Boolean(entry?.successor?.trackCount && entry.trackCount && entry.successor.trackCount !== entry.trackCount);
+}
+
+function getStoredList(key, allowed) {
+  try {
+    const parsed = JSON.parse(Spicetify.LocalStorage.get(key) || "null");
+    const valid = Array.isArray(parsed) ? parsed.filter((v) => allowed.includes(v)) : [];
+    if (valid.length > 0) return valid;
+  } catch {}
+  return allowed;
+}
+
+// Saves the current release (unless it's already saved), then removes the outdated album
+async function replaceOutdatedAlbum(oldUri, successorUri) {
+  try {
+    const { LibraryAPI } = Spicetify.Platform;
+    if (successorUri) await LibraryAPI.add({ uris: [successorUri] });
+    await LibraryAPI.remove({ uris: [oldUri] });
+    Spicetify.showNotification?.(successorUri ? "Replaced with the current release" : "Removed from Your Library");
+  } catch (err) {
+    console.warn("[Random Library] Replacing an outdated album failed:", err);
+    Spicetify.showNotification?.("Couldn't change Your Library.", true);
+  }
+}
+
+const HealthCard = React.memo(function HealthCard({ album, entry, successorSaved }) {
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = setTimeout(() => setConfirming(false), 3000);
+    return () => clearTimeout(timer);
+  }, [confirming]);
+
+  const successor = entry.successor;
+  const canReplace = Boolean(successor && !successorSaved);
+  const status = entry.status === "outdated" ? "Outdated" : "Unplayable";
+  const counts = successor && successor.trackCount && entry.trackCount !== successor.trackCount ? `${entry.trackCount} → ${successor.trackCount} tracks` : entry.trackCount ? `${entry.trackCount} tracks` : "";
+  const metaText = [status, TYPE_NAMES[album.type] || TYPE_NAMES.album, counts, successor?.sameCover === false && "new cover", successor && successorSaved && "new release saved"].filter(Boolean).join(" · ");
+  const successorDetail = successor && `${successor.name}${successor.releaseDate ? ` (${formatCardDate(successor.releaseDate)})` : ""}${successorSaved ? ", already in Your Library" : ""}`;
+
+  const run = async (successorUri) => {
+    setConfirming(false);
+    setBusy(true);
+    try {
+      await replaceOutdatedAlbum(album.uri, successorUri);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const removeLabel = `Remove ${album.name} from Your Library without saving anything else`;
+
+  return h(
+    "div",
+    { className: "rl-card rl-outdated", "data-uri": album.uri, title: successor ? `Current release: ${successorDetail}` : "Spotify no longer plays this album and lists no re-release.", ...linkProps(() => openUri(album.uri)) },
+    h(
+      "div",
+      { className: "rl-card-artwork-wrapper" },
+      h(Artwork, { src: album.imageUrl, alt: album.name }),
+      successor?.imageUrl &&
+        h("img", { className: "rl-successor-art", src: successor.imageUrl, alt: successor.name, title: `Open the current release: ${successorDetail}`, loading: "lazy", decoding: "async", ...linkProps(() => openUri(successor.uri)) }),
+      h(
+        "div",
+        { className: "rl-fix-actions" },
+        canReplace &&
+          h(
+            "button",
+            {
+              type: "button",
+              className: "rl-btn small primary",
+              title: `Save ${successor.name} and remove this outdated copy`,
+              disabled: busy,
+              onClick: (e) => {
+                e.stopPropagation();
+                run(successor.uri);
+              },
+            },
+            "Replace"
+          ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: `rl-btn small${confirming ? " confirm" : ""}`,
+            title: removeLabel,
+            "aria-label": removeLabel,
+            disabled: busy,
+            onClick: (e) => {
+              e.stopPropagation();
+              if (!confirming) return setConfirming(true);
+              run(null);
+            },
+          },
+          confirming ? "Remove?" : "Remove"
+        )
+      )
+    ),
+    h(
+      "div",
+      { className: "rl-card-text" },
+      h("div", { className: "rl-card-title", title: album.name }, album.name),
+      h(
+        "div",
+        { className: "rl-card-byline" },
+        h("div", { className: "rl-card-artist", title: `Go to ${album.artist || "the artist"}`, ...linkProps(() => album.artistUri && openUri(album.artistUri)) }, album.artist)
+      ),
+      h("div", { className: "rl-card-meta", title: metaText }, h("span", { className: "rl-dot", style: { background: HEALTH_COLORS[entry.status] } }), h("span", null, metaText))
+    )
+  );
+});
+
 const ArtistCard = React.memo(function ArtistCard({ artist, onClick }) {
   return h(
     "div",
@@ -1985,6 +2396,9 @@ function RandomLibraryApp() {
     } catch {}
     return DEFAULT_DISCOVER_TYPES;
   });
+  const [outdatedTypes, setOutdatedTypes] = useState(() => getStoredList(STORAGE_OUTDATED_TYPES, RELEASE_TYPES));
+  const [outdatedKinds, setOutdatedKinds] = useState(() => getStoredList(STORAGE_OUTDATED_KINDS, HEALTH_KINDS));
+  const [outdatedCountChanged, setOutdatedCountChanged] = useState(() => Spicetify.LocalStorage.get(STORAGE_OUTDATED_COUNT_CHANGED) === "true");
   const [discoverIncludeSaved, setDiscoverIncludeSaved] = useState(
     () => Spicetify.LocalStorage.get(STORAGE_DISCOVER_SAVED) === "true"
   );
@@ -2004,6 +2418,7 @@ function RandomLibraryApp() {
   const [debouncedArtistQuery, setDebouncedArtistQuery] = useState(() => cachedArtistSearchQuery);
   const [sortBy, setSortBy] = useState(() => cachedSortBy);
   const [albumMetaVersion, setAlbumMetaVersion] = useState(0);
+  const [healthVersion, setHealthVersion] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
 
   // Reset visibleCount whenever user navigates or filters change
@@ -2065,6 +2480,18 @@ function RandomLibraryApp() {
       return next;
     });
   }, []);
+
+  // Outdated filters keep at least one option on, like Discover's types
+  const toggleInList = (setter, storageKey) => (value) =>
+    setter((prev) => {
+      const active = prev.includes(value);
+      if (active && prev.length === 1) return prev;
+      const next = active ? prev.filter((v) => v !== value) : [...prev, value];
+      Spicetify.LocalStorage.set(storageKey, JSON.stringify(next));
+      return next;
+    });
+  const toggleOutdatedType = useCallback(toggleInList(setOutdatedTypes, STORAGE_OUTDATED_TYPES), []);
+  const toggleOutdatedKind = useCallback(toggleInList(setOutdatedKinds, STORAGE_OUTDATED_KINDS), []);
 
   const toggleDiscoverSaved = useCallback(() => {
     setDiscoverIncludeSaved((prev) => {
@@ -2365,7 +2792,8 @@ function RandomLibraryApp() {
 
   const handleClearCache = () => {
     loadAlbumMeta().clear();
-    for (const key of [STORAGE_ALBUM_META, STORAGE_HISTORY_STACK, STORAGE_HISTORY_INDEX]) Spicetify.LocalStorage.remove(key);
+    loadHealth().clear();
+    for (const key of [STORAGE_ALBUM_META, STORAGE_HEALTH, STORAGE_HISTORY_STACK, STORAGE_HISTORY_INDEX]) Spicetify.LocalStorage.remove(key);
     artistDiscographyCache.clear();
     const stack = selectedArtist ? [selectedArtist] : [];
     setHistoryStack(stack);
@@ -2373,7 +2801,9 @@ function RandomLibraryApp() {
     cachedHistoryStack = stack;
     cachedHistoryIndex = stack.length - 1;
     setAlbumMetaVersion((v) => v + 1);
+    setHealthVersion((v) => v + 1);
     enrichSavedAlbums(savedAlbums);
+    runHealthCheck(savedAlbums, followedArtistCache || followedArtists);
   };
 
   // Saved album release dates & track counts (filled in the background)
@@ -2387,6 +2817,57 @@ function RandomLibraryApp() {
   useEffect(() => {
     if (savedAlbums.length > 0) enrichSavedAlbums(savedAlbums);
   }, [savedAlbums]);
+
+  // Library health (outdated and unplayable saved albums, checked in the background)
+  useEffect(() => {
+    const listener = () => setHealthVersion((v) => v + 1);
+    healthListener = listener;
+    return () => {
+      if (healthListener === listener) healthListener = null;
+      healthAbort = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!loading && savedAlbums.length > 0) runHealthCheck(savedAlbums, followedArtistCache || followedArtists);
+  }, [loading, savedAlbums, followedArtists]);
+
+  const outdatedAlbums = useMemo(() => {
+    const health = loadHealth();
+    return savedAlbums.filter((a) => ["outdated", "unplayable"].includes(health.get(a.uri)?.status));
+  }, [savedAlbums, healthVersion]);
+
+  const outdatedWithMeta = useMemo(() => {
+    const meta = loadAlbumMeta();
+    const health = loadHealth();
+    return outdatedAlbums.map((a) => {
+      const m = meta.get(a.uri);
+      const trackCount = m?.trackCount || a.trackCount;
+      const type = splitEpType(a.type, trackCount);
+      const entry = health.get(a.uri);
+      return { ...a, releaseDate: m?.releaseDate || a.releaseDate, trackCount, type: TYPE_NAMES[type] ? type : "album", healthStatus: entry?.status, countChanged: trackCountChanged(entry) };
+    });
+  }, [outdatedAlbums, albumMetaVersion]);
+
+  const outdatedCounts = useMemo(() => {
+    const counts = {};
+    for (const a of outdatedWithMeta) {
+      if (outdatedKinds.includes(a.healthStatus)) counts[a.type] = (counts[a.type] || 0) + 1;
+      if (outdatedTypes.includes(a.type)) counts[a.healthStatus] = (counts[a.healthStatus] || 0) + 1;
+      if (a.countChanged && outdatedKinds.includes(a.healthStatus) && outdatedTypes.includes(a.type)) counts.countChanged = (counts.countChanged || 0) + 1;
+    }
+    return counts;
+  }, [outdatedWithMeta, outdatedTypes, outdatedKinds]);
+
+  const displayedOutdated = useMemo(() => {
+    if (selectedArtist || mode !== "outdated") return [];
+    let list = outdatedWithMeta.filter((a) => outdatedTypes.includes(a.type) && outdatedKinds.includes(a.healthStatus) && (!outdatedCountChanged || a.countChanged));
+    if (debouncedMainQuery.trim()) {
+      const matcher = createSearchMatcher(debouncedMainQuery);
+      list = list.filter((a) => matcher(a.name) || matcher(a.artist));
+    }
+    return sortAlbumList(list, sortBy);
+  }, [selectedArtist, mode, outdatedWithMeta, outdatedTypes, outdatedKinds, outdatedCountChanged, sortBy, debouncedMainQuery]);
 
   const albumMetaProgress = useMemo(() => {
     const meta = loadAlbumMeta();
@@ -2637,6 +3118,10 @@ function RandomLibraryApp() {
     return displayedSavedAlbums.slice(0, visibleCount);
   }, [displayedSavedAlbums, visibleCount]);
 
+  const visibleOutdated = useMemo(() => {
+    return displayedOutdated.slice(0, visibleCount);
+  }, [displayedOutdated, visibleCount]);
+
   const visibleArtists = useMemo(() => {
     return displayedArtists.slice(0, visibleCount);
   }, [displayedArtists, visibleCount]);
@@ -2655,6 +3140,8 @@ function RandomLibraryApp() {
     ? displayedSavedAlbums.length
     : mode === "discover"
     ? displayedDiscover.length
+    : mode === "outdated"
+    ? displayedOutdated.length
     : displayedArtists.length;
 
   const sentinelRef = useLoadMore(visibleCount, currentTotalCount, () => setVisibleCount((prev) => Math.min(prev + LOAD_MORE_STEP, currentTotalCount)));
@@ -2796,16 +3283,18 @@ function RandomLibraryApp() {
     ["artists", "Artists"],
     ["discover", "Discover"],
   ];
+  if (outdatedAlbums.length > 0 || mode === "outdated") modes.push(["outdated", "Outdated", outdatedAlbums.length]);
   const sorts =
     mode === "artists"
       ? [["shuffle", "Shuffled"], ["artist-asc", "Artist A–Z"], ["artist-desc", "Artist Z–A"]]
       : [["shuffle", "Shuffled"], ["name-asc", "Album A–Z"], ["name-desc", "Album Z–A"], ["artist-asc", "Artist A–Z"], ["artist-desc", "Artist Z–A"], ["date-desc", "Newest first"], ["date-asc", "Oldest first"]];
   // Artists can't be sorted by album or date, so those show as what they fall back to
   const sortValue = mode !== "artists" ? sortBy : sortBy.startsWith("date-") ? "shuffle" : sortBy.replace("name-", "artist-");
-  const noun = mode === "albums" ? "album" : mode === "artists" ? "artist" : discoverIncludeSaved ? "release" : "unsaved release";
+  const noun = mode === "albums" ? "album" : mode === "artists" ? "artist" : mode === "outdated" ? "flagged album" : discoverIncludeSaved ? "release" : "unsaved release";
   const countText =
     `${currentTotalCount.toLocaleString()} ${noun}${currentTotalCount === 1 ? "" : "s"}` +
-    (mode === "albums" && albumMetaProgress.known < albumMetaProgress.total ? ` · loading release dates ${albumMetaProgress.known} of ${albumMetaProgress.total}` : "");
+    (mode === "albums" && albumMetaProgress.known < albumMetaProgress.total ? ` · loading release dates ${albumMetaProgress.known} of ${albumMetaProgress.total}` : "") +
+    (mode === "outdated" && healthProgress.total > 0 ? ` · checking ${healthProgress.checked} of ${healthProgress.total}` : "");
   const busy = loading || (mode === "discover" && discoverLoading);
 
   const renderEmpty = () => {
@@ -2813,6 +3302,21 @@ function RandomLibraryApp() {
       return h(EmptyState, { text: "Discover needs Release List's catalog. Let it sync, then press Refresh here.", action: "Open Release List", onAction: () => Spicetify.Platform.History.push("/release-list") });
     }
     if (mainSearchQuery.trim()) return h(EmptyState, { text: `No ${noun}s match your search.`, action: "Clear search", onAction: () => setMainSearchQuery("") });
+    if (mode === "outdated" && outdatedAlbums.length > 0) {
+      return h(EmptyState, {
+        text: "No flagged albums of these types.",
+        action: "Show all",
+        onAction: () => {
+          setOutdatedTypes(RELEASE_TYPES);
+          setOutdatedKinds(HEALTH_KINDS);
+          setOutdatedCountChanged(false);
+          Spicetify.LocalStorage.remove(STORAGE_OUTDATED_COUNT_CHANGED);
+          Spicetify.LocalStorage.remove(STORAGE_OUTDATED_TYPES);
+          Spicetify.LocalStorage.remove(STORAGE_OUTDATED_KINDS);
+        },
+      });
+    }
+    if (mode === "outdated") return h(EmptyState, { text: healthProgress.total > 0 ? "Checking your saved albums…" : "All saved albums play." });
     if (mode === "discover") return h(EmptyState, { text: `No ${noun}s of these types.`, action: "Show all types", onAction: showAllDiscoverTypes });
     return h(EmptyState, { text: mode === "albums" ? "No saved albums yet." : "You don't follow any artists yet.", action: "Refresh", onAction: handleRefresh });
   };
@@ -2832,10 +3336,10 @@ function RandomLibraryApp() {
       h(
         "div",
         { className: "rl-row", style: { gap: 8 } },
-        h("button", { type: "button", className: "rl-btn primary", onClick: handleReshuffle }, h(Icon, { name: "shuffle" }), "Shuffle"),
+        mode !== "outdated" && h("button", { type: "button", className: "rl-btn primary", onClick: handleReshuffle }, h(Icon, { name: "shuffle" }), "Shuffle"),
         mode === "artists"
           ? randomArtistButton
-          : h("button", { type: "button", className: "rl-btn", disabled: currentTotalCount === 0, onClick: mode === "discover" ? handlePickRandomDiscover : handlePickRandomAlbum }, h(Icon, { name: "disc" }), "Random Album"),
+          : mode !== "outdated" && h("button", { type: "button", className: "rl-btn", disabled: currentTotalCount === 0, onClick: mode === "discover" ? handlePickRandomDiscover : handlePickRandomAlbum }, h(Icon, { name: "disc" }), "Random Album"),
         mode === "artists" && historyNav,
         h("div", { className: "rl-row", style: { gap: 0 } }, h(IconButton, { icon: "refresh", label: refreshing ? "Syncing" : "Refresh: sync your library and followed artists", busy: refreshing, disabled: refreshing, onClick: handleRefresh }), settingsButton)
       )
@@ -2845,6 +3349,33 @@ function RandomLibraryApp() {
       { className: "rl-row rl-filters" },
       h(SearchBox, { value: mainSearchQuery, onChange: setMainSearchQuery, placeholder: mode === "artists" ? "Search artists…" : "Search albums or artists…" }),
       h(Select, { value: sortValue, label: "Sort", onChange: handleSort, options: sorts }),
+      mode === "outdated" &&
+        h(Segments, {
+          options: RELEASE_TYPES.map((type) => [type, `${TYPE_NAMES[type]}s`, outdatedCounts[type] || 0]),
+          isOn: (type) => outdatedTypes.includes(type),
+          onToggle: toggleOutdatedType,
+        }),
+      mode === "outdated" &&
+        h(Segments, {
+          options: [["outdated", "Outdated", outdatedCounts.outdated || 0], ["unplayable", "Unplayable", outdatedCounts.unplayable || 0]],
+          isOn: (kind) => outdatedKinds.includes(kind),
+          onToggle: toggleOutdatedKind,
+        }),
+      mode === "outdated" &&
+        h(
+          Chip,
+          {
+            on: outdatedCountChanged,
+            onClick: () =>
+              setOutdatedCountChanged((prev) => {
+                Spicetify.LocalStorage.set(STORAGE_OUTDATED_COUNT_CHANGED, String(!prev));
+                return !prev;
+              }),
+            title: outdatedCountChanged ? "Show every flagged album" : "Show only albums whose new release has a different track count",
+          },
+          "Track count changed",
+          h("span", { className: "rl-count" }, outdatedCounts.countChanged || 0)
+        ),
       mode === "discover" &&
         h(Segments, {
           options: RELEASE_TYPES.map((type) => [type, `${TYPE_NAMES[type]}s`, discoverTypeCounts[type] || 0]),
@@ -2869,6 +3400,15 @@ function RandomLibraryApp() {
       ? h("div", { className: "rl-grid" }, visibleArtists.map((artist) => h(ArtistCard, { key: artist.uri || artist.id, artist, onClick: handleOpenArtist })))
       : mode === "albums"
       ? renderAlbums(visibleSavedAlbums, () => ({ isSaved: true, showSaved: false }))
+      : mode === "outdated"
+      ? h(
+          "div",
+          { className: "rl-grid" },
+          visibleOutdated.map((album) => {
+            const entry = loadHealth().get(album.uri);
+            return entry && h(HealthCard, { key: album.uri, album, entry, successorSaved: Boolean(entry.successor && savedUriSet.has(entry.successor.uri)) });
+          })
+        )
       : renderAlbums(visibleDiscover, (album) => ({ isSaved: album.isSaved })),
     !busy && renderEnd(),
     settingsWindow
